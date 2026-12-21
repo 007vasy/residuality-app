@@ -5,11 +5,15 @@
  * in the web UI.
  */
 import type {
+  AnalysisState,
+  ArchitectureProposal,
   AttractorNode,
   ComponentEdge,
   ComponentNode,
-  AnalysisState,
+  CoupledResidue,
+  HoldoutReport,
   ResidueNode,
+  ResidueProposal,
   StressorNode,
 } from "@stressforge/core";
 
@@ -24,14 +28,17 @@ export interface ArchitectureView {
 export interface MetricsView {
   N: number;
   K: number;
-  regime: string;
   enabledStressorCount: number;
   componentCriticality: Record<string, number>;
   stressorBlastRadius: Record<string, number>;
   coupledPairs: { a: string; b: string; sharedStressors: number }[];
   hotComponents: string[];
   coverage: number;
-  residualIndex: number | null;
+  uncoveredStressors: string[];
+  ungroundedResidues: string[];
+  topCoupledResidues: CoupledResidue[];
+  openAssumptions: string[];
+  holdout: HoldoutReport;
 }
 
 export interface ProjectService {
@@ -56,18 +63,41 @@ export interface ProjectService {
     description: string;
     horizon?: string;
     affects?: string[];
+    source?: string;
+    split?: string;
   }): Promise<StressorNode>;
 
   updateStressor(id: string, patch: Record<string, unknown>): Promise<void>;
   deleteStressor(id: string): Promise<void>;
   setAffects(stressorId: string, componentId: string, on: boolean): Promise<void>;
 
-  /** LLM (BYOK): rewrite/extend the architecture from a natural-language instruction. */
-  modifyArchitecture(instruction: string): Promise<{ notes: string; addedComponents: ComponentNode[] }>;
-  /** LLM (BYOK): generate a diverse stressor set and persist it (with AFFECTS edges). */
-  generateStressors(count: number, focus: string[]): Promise<StressorNode[]>;
-  /** LLM (BYOK): derive the attractor + minimal residue for one stressor and persist. */
-  deriveResidue(stressorId: string): Promise<{ attractor: AttractorNode; residue: ResidueNode }>;
+  addResidue(input: {
+    name: string;
+    intent: string;
+    minimalChangeDescription: string;
+    appliesToStressors: string[];
+    stackFitCitations: string[];
+    estimatedCost?: "low" | "med" | "high";
+    source?: string;
+  }): Promise<ResidueNode>;
+
+  addCoupling(input: {
+    fromResidue: string;
+    toResidue: string;
+    weight: number;
+    reason: string;
+  }): Promise<void>;
+
+  /** LLM (BYOK): propose architecture edits. Does not persist. */
+  proposeArchitecture(instruction: string): Promise<ArchitectureProposal>;
+  /** Persist a previously reviewed architecture proposal. */
+  acceptArchitecture(proposal: ArchitectureProposal): Promise<{ notes: string; addedComponents: ComponentNode[] }>;
+  /** LLM (BYOK): generate candidate stressors. Does not persist. */
+  generateStressors(count: number, focus: string[]): Promise<unknown[]>;
+  /** LLM (BYOK): propose an attractor + residue. Does not persist. */
+  proposeResidue(stressorId: string): Promise<ResidueProposal>;
+  /** Persist a previously reviewed residue proposal. */
+  acceptResidue(proposal: ResidueProposal): Promise<{ attractor: AttractorNode; residue: ResidueNode }>;
 
   getMetrics(enabledStressorIds?: string[]): Promise<MetricsView>;
   exportState(): Promise<AnalysisState>;

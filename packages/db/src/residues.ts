@@ -6,12 +6,13 @@ const RESIDUE_RETURN = `r { .id, .projectId, .name, .intent, .minimalChangeDescr
     appliesToStressors: coalesce(r.appliesToStressors, []),
     stackFitCitations: coalesce(r.stackFitCitations, []),
     sourcePattern: r.sourcePattern, estimatedCost: r.estimatedCost,
-    integrated: coalesce(r.integrated, false) } AS residue`;
+    integrated: coalesce(r.integrated, false),
+    source: coalesce(r.source, 'generated') } AS residue`;
 
 export async function listResidues(projectId: string): Promise<ResidueNode[]> {
   return read(
-    `MATCH (p:Project {id: $projectId})-[:HAS_STRESSOR]->(:Stressor)-[:PRODUCES]->(r:Residue)
-     WITH DISTINCT r RETURN ${RESIDUE_RETURN} ORDER BY r.id`,
+    `MATCH (r:Residue {projectId: $projectId})
+     RETURN ${RESIDUE_RETURN} ORDER BY r.id`,
     { projectId },
     (rr) => rr.get("residue") as ResidueNode,
   );
@@ -27,6 +28,7 @@ export async function addResidue(input: {
   sourcePattern?: string | null;
   estimatedCost?: string;
   integrated?: boolean;
+  source?: string;
   id?: string;
 }): Promise<ResidueNode> {
   return withWriteTx(async (tx) => {
@@ -38,7 +40,7 @@ export async function addResidue(input: {
                           appliesToStressors: $appliesToStressors,
                           stackFitCitations: $stackFitCitations,
                           sourcePattern: $sourcePattern, estimatedCost: $estimatedCost,
-                          integrated: $integrated})
+                          integrated: $integrated, source: $source})
        WITH r
        UNWIND $appliesToStressors AS sid
        MATCH (s:Stressor {projectId: $projectId, id: sid})
@@ -56,6 +58,7 @@ export async function addResidue(input: {
         sourcePattern: input.sourcePattern ?? null,
         estimatedCost: input.estimatedCost ?? null,
         integrated: input.integrated ?? false,
+        source: input.source ?? "human",
       },
     );
     return res.records[0]!.get("residue") as ResidueNode;

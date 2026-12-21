@@ -90,6 +90,7 @@ export async function seedFromSpec(projectId: string, spec: SeedSpec): Promise<S
   }
 
   let affects = 0;
+  const holdoutIds = new Set(spec.stressors.filter((s) => s.novelty >= 5).map((s) => s.id));
   for (const s of spec.stressors) {
     await addStressor({
       projectId,
@@ -100,6 +101,7 @@ export async function seedFromSpec(projectId: string, spec: SeedSpec): Promise<S
       description: s.desc,
       horizon: "now",
       source: "catalogue",
+      split: holdoutIds.has(s.id) ? "holdout" : "train",
     });
     for (const cid of s.hits) {
       await setAffects(projectId, s.id, cid, 1);
@@ -116,16 +118,20 @@ export async function seedFromSpec(projectId: string, spec: SeedSpec): Promise<S
   }
 
   for (const r of spec.residues) {
+    const trainCovers = r.covers.filter((sid) => !holdoutIds.has(sid));
+    if (trainCovers.length === 0) continue;
     await addResidue({
       projectId,
       id: r.id,
       name: r.gap ? `${r.name} (gap)` : r.name,
       intent: r.intent,
       minimalChangeDescription: r.change,
-      appliesToStressors: r.covers,
+      // Hold-out stressors stay unseen by the frozen residue stack.
+      appliesToStressors: trainCovers,
       stackFitCitations: r.cites && r.cites.length ? r.cites : [spec.facts[0] ?? "(operating model)"],
       estimatedCost: r.cost,
       integrated: !r.gap,
+      source: "catalogue",
     });
   }
 

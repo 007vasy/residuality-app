@@ -3,7 +3,7 @@ import { read, withWriteTx, write } from "./driver.js";
 import { nextSeqId } from "./ids.js";
 
 const STRESSOR_RETURN =
-  "s { .id, .projectId, .name, .category, .novelty, .description, .horizon, .source } AS stressor";
+  "s { .id, .projectId, .name, .category, .novelty, .description, .horizon, .source, split: coalesce(s.split, 'train') } AS stressor";
 
 export interface LibraryStressor {
   name: string;
@@ -55,6 +55,7 @@ export async function addStressor(input: {
   description: string;
   horizon?: string;
   source?: string;
+  split?: string;
   id?: string;
 }): Promise<StressorNode> {
   return withWriteTx(async (tx) => {
@@ -63,7 +64,7 @@ export async function addStressor(input: {
       `MATCH (p:Project {id: $projectId})
        CREATE (s:Stressor {id: $id, projectId: $projectId, name: $name, category: $category,
                            novelty: $novelty, description: $description,
-                           horizon: $horizon, source: $source})
+                           horizon: $horizon, source: $source, split: $split})
        CREATE (p)-[:HAS_STRESSOR]->(s)
        RETURN ${STRESSOR_RETURN}`,
       {
@@ -74,7 +75,8 @@ export async function addStressor(input: {
         novelty: input.novelty,
         description: input.description,
         horizon: input.horizon ?? "now",
-        source: input.source ?? "generated",
+        source: input.source ?? "human",
+        split: input.split ?? "train",
       },
     );
     return res.records[0]!.get("stressor") as StressorNode;
@@ -84,7 +86,7 @@ export async function addStressor(input: {
 export async function updateStressor(
   projectId: string,
   stressorId: string,
-  patch: Partial<Pick<StressorNode, "name" | "category" | "novelty" | "description" | "horizon">>,
+  patch: Partial<Pick<StressorNode, "name" | "category" | "novelty" | "description" | "horizon" | "split" | "source">>,
 ): Promise<void> {
   await write(
     `MATCH (s:Stressor {projectId: $projectId, id: $stressorId}) SET s += $patch`,

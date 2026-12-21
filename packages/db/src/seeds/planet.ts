@@ -1,16 +1,17 @@
 import type { SeedSpec } from "../seed-spec.js";
 
 /**
- * Planetary / habitat-risk examples. Earth is grounded in publicly-known Earth-system
- * science; the Mars city-state, O'Neill cylinder, and generational ship are explicitly
- * hypothetical thought-experiments (plausible institutional roles, invented not real).
+ * Planetary / habitat-risk examples. Illustrative thought experiments, not
+ * predictive models. Earth is a simplified sketch grounded in publicly-known
+ * Earth-system science; the Mars city-state, O'Neill cylinder, and generational
+ * ship are explicitly hypothetical (plausible institutional roles, invented not real).
  * Residues describe the kind of civilisational control that would need to exist.
  */
 
 const earth: SeedSpec = {
   name: "Earth (planetary civilisation)",
   domain: "planet",
-  description: "The whole-Earth human civilisation and its life-support systems.",
+  description: "Thought experiment: a simplified sketch of whole-Earth civilisation and life-support. Not a predictive model.",
   summary: "One biosphere + one interconnected industrial civilisation sharing climate, oceans, food, and supply chains with no backup planet.",
   facts: [
     "A single shared biosphere: climate, oceans, atmosphere, biodiversity",
@@ -75,7 +76,7 @@ const earth: SeedSpec = {
 const marsCity: SeedSpec = {
   name: "Mars city-state (hypothetical)",
   domain: "planet",
-  description: "A hypothetical self-governing settlement of ~100k people on Mars.",
+  description: "Thought experiment: a hypothetical self-governing settlement of ~100k people on Mars. Not a forecast.",
   summary: "A pressurised, ISRU-fed city dependent on manufactured air/water/food, an Earth resupply umbilical, and fragile new institutions.",
   facts: [
     "Every breath of air, drop of water, and calorie is manufactured or recycled",
@@ -141,7 +142,7 @@ const marsCity: SeedSpec = {
 const oneill: SeedSpec = {
   name: "O'Neill cylinder (hypothetical)",
   domain: "planet",
-  description: "A hypothetical rotating space-habitat cylinder housing millions in artificial gravity.",
+  description: "Thought experiment: a hypothetical rotating space-habitat cylinder. Not a predictive model.",
   summary: "A spun-up cylinder generating gravity by rotation, with an engineered internal ecology, mirrors for sunlight, and no ground beneath it.",
   facts: [
     "Artificial gravity comes from continuous rotation (spin)",
@@ -206,7 +207,7 @@ const oneill: SeedSpec = {
 const genShip: SeedSpec = {
   name: "Generational ship (hypothetical)",
   domain: "planet",
-  description: "A hypothetical interstellar ark whose crew live and die en route over centuries.",
+  description: "Thought experiment: a hypothetical interstellar ark. Not a predictive model.",
   summary: "A fully closed, un-resupplied world in transit for centuries — no rescue, no outside inputs, success measured across generations.",
   facts: [
     "Fully closed loop for centuries: no resupply, no rescue, ever",

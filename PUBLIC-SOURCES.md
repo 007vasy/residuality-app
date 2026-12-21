@@ -15,12 +15,11 @@ StressForge digitises a resilience stress-testing method assembled **only** from
 ## Public practitioner summaries
 
 - Eric Normand, "Residuality Theory" (Substack) — the worked incidence-matrix process and the public **coupon-banner** example, `K = total / N`, and the split/merge/decouple loop: <https://ericnormand.substack.com/p/residuality-theory>
-- Architecture Weekly and InfoQ public write-ups (5-step process, residual index).
+- Architecture Weekly and InfoQ public write-ups (5-step process).
 
 ## Underlying general complexity science (public domain concepts)
 
 - **Kauffman NK networks** — attractors, `N` (nodes) and `K` (average coupling).
-- **Self-organized criticality / edge of chaos** — the stable ↔ chaotic boundary.
 - **Incidence & adjacency matrices** — standard linear-algebra / graph constructs; row and column sums, coupling detection.
 - **Antifragility** (Taleb) — surviving stress the system was not designed for.
 
@@ -32,10 +31,10 @@ The app does **not** use, quote, paraphrase closely, or reproduce diagrams, priv
 
 The following are **our own engineering choices** (original implementation), not claims about "the" method:
 
-- The specific numeric thresholds for the criticality regime (frozen / edge / chaotic bands) and the constraint-density (`P`) formula.
-- The 9-category stressor taxonomy with per-category minimums and the "diversity gate" (boring-score / black-swan floor).
+- Descriptive coupling `K` from the stressor × component incidence matrix (shared-stressor pairs plus architecture edges).
+- The 9-category stressor taxonomy with per-category minimums, reported as a mechanical checklist rather than a certificate.
 - The category→component-kind affinity used to synthesise the demo incidence matrix.
-- The single 0–100 **Resilience Score** roll-up.
+- Raw diagnostics (uncovered stressors, ungrounded residues, top-coupled residues, open assumptions) and an explicit train / hold-out split.
 - All UI, API, database schema, and MCP tooling.
 
 These are provided under the repository's Apache-2.0 license as original work.

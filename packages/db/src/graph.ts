@@ -26,7 +26,7 @@ export interface ProjectMetrics extends IncidenceMetrics {
 }
 
 /**
- * Live risk metrics for a scenario: recompute the stressor x component incidence
+ * Live diagnostics for a scenario: recompute the stressor × component incidence
  * over the enabled stressor set. `enabledStressorIds === undefined` means "all on".
  */
 export async function computeProjectMetrics(
@@ -34,13 +34,17 @@ export async function computeProjectMetrics(
   enabledStressorIds?: string[],
 ): Promise<ProjectMetrics> {
   const architectureId = await getPrimaryArchitectureId(projectId);
-  const [stressors, affects, residues] = await Promise.all([
+  const [stressors, affects, residues, couplings, userStackFacts, archs] = await Promise.all([
     listStressors(projectId),
     listAffects(projectId),
     listResidues(projectId),
+    listCouplings(projectId),
+    getUserStackFacts(projectId),
+    listArchitectures(projectId),
   ]);
   const components = architectureId ? await getComponents(architectureId) : [];
   const edges = architectureId ? await getEdges(architectureId) : [];
+  const primary = archs.find((a) => a.kind === "naive") ?? archs[0];
 
   const enabledSet = enabledStressorIds
     ? new Set(enabledStressorIds)
@@ -48,26 +52,34 @@ export async function computeProjectMetrics(
 
   const metrics = computeIncidenceMetrics({
     components: components.map((c) => ({ id: c.id })),
-    stressors: stressors.map((s) => ({ id: s.id, enabled: enabledSet.has(s.id) })),
+    stressors: stressors.map((s) => ({ id: s.id, enabled: enabledSet.has(s.id), split: s.split })),
     affects: affects.map((a) => ({ stressorId: a.stressorId, componentId: a.componentId, impact: a.impact })),
     componentEdges: edges.map((e) => ({ from: e.from, to: e.to })),
     residues: residues.map((r) => ({
       id: r.id,
       appliesToStressors: r.appliesToStressors,
       integrated: r.integrated,
+      stackFitCitations: r.stackFitCitations,
     })),
+    couplings: couplings.map((c) => ({
+      fromResidue: c.fromResidue,
+      toResidue: c.toResidue,
+      weight: c.weight,
+    })),
+    assumptions: primary?.businessContext ? [primary.businessContext] : [],
+    userStackFacts,
   });
 
   return { ...metrics, architectureId, enabledStressorIds: [...enabledSet] };
 }
 
 /**
- * Build a skill-compatible state.json from the project graph, running the core
- * compute engine to fill contagion + criticality. Round-trips with the CLI skill.
+ * Build a portable analysis JSON from the project graph, running the core
+ * compute engine to fill contagion + descriptive coupling diagnostics.
  */
 export async function exportState(projectId: string, projectName: string, now: string): Promise<AnalysisState> {
   const architectureId = await getPrimaryArchitectureId(projectId);
-  const [components, edges, stressors, residues, attractors, couplings, userStackFacts] = await Promise.all([
+  const [components, edges, stressors, residues, attractors, couplings, userStackFacts, affects] = await Promise.all([
     architectureId ? getComponents(architectureId) : Promise.resolve([]),
     architectureId ? getEdges(architectureId) : Promise.resolve([]),
     listStressors(projectId),
@@ -75,6 +87,7 @@ export async function exportState(projectId: string, projectName: string, now: s
     listAttractors(projectId),
     listCouplings(projectId),
     getUserStackFacts(projectId),
+    listAffects(projectId),
   ]);
 
   const residueStack: Residue[] = residues.map((r) => ({
@@ -83,9 +96,10 @@ export async function exportState(projectId: string, projectName: string, now: s
     intent: r.intent,
     minimal_change_description: r.minimalChangeDescription,
     applies_to_stressors: r.appliesToStressors,
-    stack_fit_citations: r.stackFitCitations.length ? r.stackFitCitations : ["(unspecified)"],
+    stack_fit_citations: r.stackFitCitations,
     source_pattern: r.sourcePattern ?? null,
     ...(r.estimatedCost ? { estimated_cost: r.estimatedCost } : {}),
+    ...(r.source ? { source: r.source } : {}),
   }));
 
   const stressorState: StressorState[] = stressors.map((s) => ({
@@ -96,6 +110,7 @@ export async function exportState(projectId: string, projectName: string, now: s
     description: s.description,
     horizon: s.horizon,
     source: s.source,
+    split: s.split ?? "train",
   }));
 
   const couplingState: Coupling[] = couplings.map((c) => ({
@@ -105,7 +120,6 @@ export async function exportState(projectId: string, projectName: string, now: s
     reason: c.reason,
   }));
 
-  // attractors_residues: pair each attractor with the residues its stressor produced.
   const residuesByStressor = new Map<string, Residue[]>();
   for (const r of residueStack) {
     for (const sid of r.applies_to_stressors) {
@@ -151,30 +165,23 @@ export async function exportState(projectId: string, projectName: string, now: s
 
   if (residueStack.length > 0) {
     state.contagion = computeContagion(residueStack, stressorState, couplingState);
-    state.criticality = computeCriticality({
-      naive_architecture: state.naive_architecture,
-      residue_stack: residueStack,
-      stressors: stressorState,
-      contagion: state.contagion,
-      focus: [],
-    });
   }
+  state.criticality = computeCriticality({
+    naive_architecture: state.naive_architecture,
+    residue_stack: residueStack,
+    stressors: stressorState,
+    affects: affects.map((a) => ({ stressorId: a.stressorId, componentId: a.componentId })),
+  });
 
   return state;
 }
 
 /**
- * Import a portable analysis JSON into an existing (empty) project. Creates the
- * naive architecture, components, edges, stressors, residues, attractors, and
- * couplings. AFFECTS (stressor x component) edges are not present in state.json,
- * so the interactive matrix starts empty and is populated in-app or via the LLM.
+ * Import a portable analysis JSON into an existing (empty) project.
  */
 export async function importState(projectId: string, state: AnalysisState): Promise<void> {
   await setUserStackFacts(projectId, state.user_stack_facts ?? []);
 
-  // Reuse the project's existing naive architecture (created at project setup)
-  // rather than creating a second one — two same-kind architectures make
-  // getPrimaryArchitectureId ambiguous.
   const existingArchId = await getPrimaryArchitectureId(projectId);
   let archId: string;
   if (existingArchId) {
@@ -215,6 +222,7 @@ export async function importState(projectId: string, state: AnalysisState): Prom
       description: s.description,
       horizon: s.horizon,
       source: s.source,
+      split: s.split ?? "train",
     });
   }
   for (const r of state.residue_stack) {
@@ -229,6 +237,7 @@ export async function importState(projectId: string, state: AnalysisState): Prom
       sourcePattern: r.source_pattern,
       estimatedCost: r.estimated_cost,
       integrated: true,
+      source: r.source ?? "generated",
     });
   }
   for (const ar of state.attractors_residues) {

@@ -3,6 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
 import type { ProjectService } from "./service.js";
+import { parseStressorPatch } from "./validate.js";
 
 function json(data: unknown) {
   return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
@@ -60,7 +61,7 @@ export function createMcpServer(service: ProjectService): McpServer {
     "add_stressor",
     {
       title: "Add stressor",
-      description: "Add a stressor. Optionally list component ids it affects (incidence matrix cells).",
+      description: "Add a human-authored stressor. Optionally list component ids it affects (incidence matrix cells).",
       inputSchema: {
         name: z.string(),
         category: z.enum([
@@ -71,24 +72,30 @@ export function createMcpServer(service: ProjectService): McpServer {
         description: z.string(),
         horizon: z.enum(["now", "1y", "5y"]).optional(),
         affects: z.array(z.string()).optional(),
+        split: z.enum(["train", "holdout"]).optional(),
       },
     },
-    async (args) => json(await service.addStressor(args)),
+    async (args) => json(await service.addStressor({ ...args, source: "human" })),
   );
 
   server.registerTool(
     "update_stressor",
     {
       title: "Update stressor",
-      description: "Update fields of a stressor by id (name, category, novelty, description, horizon).",
+      description: "Update fields of a stressor by id (name, category, novelty, description, horizon, split).",
       inputSchema: {
         id: z.string(),
-        patch: z.record(z.string(), z.any()),
+        patch: z.record(z.string(), z.unknown()),
       },
     },
     async ({ id, patch }) => {
-      await service.updateStressor(id, patch);
-      return json({ ok: true });
+      try {
+        const parsed = parseStressorPatch(patch);
+        await service.updateStressor(id, parsed);
+        return json({ ok: true });
+      } catch (e) {
+        return err(e instanceof Error ? e.message : String(e));
+      }
     },
   );
 
@@ -123,16 +130,100 @@ export function createMcpServer(service: ProjectService): McpServer {
   );
 
   server.registerTool(
-    "modify_architecture",
+    "add_residue",
     {
-      title: "Modify architecture (AI)",
+      title: "Add residue",
+      description: "Add a human-authored residue. Citations must be confirmed stack facts.",
+      inputSchema: {
+        name: z.string(),
+        intent: z.string(),
+        minimalChangeDescription: z.string(),
+        appliesToStressors: z.array(z.string()).min(1),
+        stackFitCitations: z.array(z.string()).min(1),
+        estimatedCost: z.enum(["low", "med", "high"]).optional(),
+      },
+    },
+    async (args) => {
+      try {
+        return json(await service.addResidue({ ...args, source: "human" }));
+      } catch (e) {
+        return err(e instanceof Error ? e.message : String(e));
+      }
+    },
+  );
+
+  server.registerTool(
+    "add_coupling",
+    {
+      title: "Add residue coupling",
+      description: "Record a human-authored coupling between two residues.",
+      inputSchema: {
+        fromResidue: z.string(),
+        toResidue: z.string(),
+        weight: z.number().min(0).max(1),
+        reason: z.string().min(1),
+      },
+    },
+    async (args) => {
+      try {
+        await service.addCoupling(args);
+        return json({ ok: true });
+      } catch (e) {
+        return err(e instanceof Error ? e.message : String(e));
+      }
+    },
+  );
+
+  server.registerTool(
+    "propose_architecture",
+    {
+      title: "Propose architecture edits (AI)",
       description:
-        "Use the project owner's BYOK key to rewrite/extend the architecture from a natural-language instruction.",
+        "Use the project owner's BYOK key to propose architecture edits from a natural-language instruction. Returns a reviewable proposal; does not mutate the graph.",
       inputSchema: { instruction: z.string() },
     },
     async ({ instruction }) => {
       try {
-        return json(await service.modifyArchitecture(instruction));
+        return json(await service.proposeArchitecture(instruction));
+      } catch (e) {
+        return err(e instanceof Error ? e.message : String(e));
+      }
+    },
+  );
+
+  server.registerTool(
+    "accept_architecture",
+    {
+      title: "Accept architecture proposal",
+      description: "Persist a previously reviewed architecture proposal.",
+      inputSchema: {
+        proposal: z.object({
+          kind: z.literal("architecture"),
+          summary: z.string(),
+          addComponents: z.array(
+            z.object({
+              name: z.string(),
+              kind: z.string(),
+              responsibilities: z.array(z.string()),
+              techAssumptions: z.array(z.string()),
+            }),
+          ),
+          addEdges: z.array(z.object({ from: z.string(), to: z.string(), kind: z.string() })),
+          rejectedEdges: z
+            .array(z.object({ from: z.string(), to: z.string(), kind: z.string(), reason: z.string() }))
+            .optional(),
+          notes: z.string(),
+        }),
+      },
+    },
+    async ({ proposal }) => {
+      try {
+        return json(
+          await service.acceptArchitecture({
+            ...proposal,
+            rejectedEdges: proposal.rejectedEdges ?? [],
+          }),
+        );
       } catch (e) {
         return err(e instanceof Error ? e.message : String(e));
       }
@@ -142,9 +233,9 @@ export function createMcpServer(service: ProjectService): McpServer {
   server.registerTool(
     "generate_stressors",
     {
-      title: "Generate stressors (AI)",
+      title: "Generate stressor proposals (AI)",
       description:
-        "Use the project owner's BYOK key to generate a diverse stressor set (all 9 categories, black swans) and persist it.",
+        "Use the project owner's BYOK key to generate candidate stressors. Returns drafts for human review; does not persist them.",
       inputSchema: {
         count: z.number().int().min(1).max(60).optional(),
         focus: z.array(z.enum(["security", "cost", "regulatory", "performance", "safety"])).optional(),
@@ -160,16 +251,54 @@ export function createMcpServer(service: ProjectService): McpServer {
   );
 
   server.registerTool(
-    "derive_residue",
+    "propose_residue",
     {
-      title: "Derive residue (AI)",
+      title: "Propose residue (AI)",
       description:
-        "Use the project owner's BYOK key to derive the attractor + minimal residue for one stressor and persist it.",
+        "Use the project owner's BYOK key to propose an attractor + residue for one train stressor. Returns a reviewable proposal; does not persist it.",
       inputSchema: { stressorId: z.string() },
     },
     async ({ stressorId }) => {
       try {
-        return json(await service.deriveResidue(stressorId));
+        return json(await service.proposeResidue(stressorId));
+      } catch (e) {
+        return err(e instanceof Error ? e.message : String(e));
+      }
+    },
+  );
+
+  server.registerTool(
+    "accept_residue",
+    {
+      title: "Accept residue proposal",
+      description: "Persist a previously reviewed residue proposal after a human accepts it.",
+      inputSchema: {
+        proposal: z.object({
+          kind: z.literal("residue"),
+          stressorId: z.string(),
+          attractor: z.object({
+            name: z.string(),
+            description: z.string(),
+            whyDrifts: z.string(),
+          }),
+          residue: z.object({
+            name: z.string(),
+            intent: z.string(),
+            minimalChangeDescription: z.string(),
+            stackFitCitations: z.array(z.string()),
+            estimatedCost: z.enum(["low", "med", "high"]),
+            sourcePattern: z.string().nullable(),
+            appliesToStressors: z.array(z.string()),
+          }),
+          grounded: z.boolean(),
+          ungroundedCitations: z.array(z.string()),
+          missingCitations: z.boolean(),
+        }),
+      },
+    },
+    async ({ proposal }) => {
+      try {
+        return json(await service.acceptResidue(proposal));
       } catch (e) {
         return err(e instanceof Error ? e.message : String(e));
       }
@@ -179,9 +308,9 @@ export function createMcpServer(service: ProjectService): McpServer {
   server.registerTool(
     "get_metrics",
     {
-      title: "Get risk metrics",
+      title: "Get diagnostics",
       description:
-        "Compute the live incidence metrics (criticality, coupling K, regime, residual index). Optionally pass the enabled stressor ids for a scenario; omit for all-on.",
+        "Compute live incidence diagnostics: coupling K, uncovered stressors, ungrounded residues, top-coupled residues, open assumptions, and the train/hold-out split. Optionally pass the enabled stressor ids for a scenario; omit for all-on.",
       inputSchema: { enabledStressorIds: z.array(z.string()).optional() },
     },
     async ({ enabledStressorIds }) => json(await service.getMetrics(enabledStressorIds)),
@@ -191,7 +320,7 @@ export function createMcpServer(service: ProjectService): McpServer {
     "export_state",
     {
       title: "Export analysis JSON",
-      description: "Export the project as a portable analysis JSON (architecture, stressors, residues, contagion, criticality).",
+      description: "Export the project as a portable analysis JSON (architecture, stressors, residues, contagion, coupling diagnostics).",
       inputSchema: {},
     },
     async () => json(await service.exportState()),

@@ -44,12 +44,12 @@ export const DOMAIN_META: Record<Domain, { label: string; unit: string; blurb: s
   country: {
     label: "Country / national risk",
     unit: "sector",
-    blurb: "Stress a nation: institutions, sectors, and critical dependencies.",
+    blurb: "Illustrative thought experiment: stress a simplified national operating model. Not a forecast.",
   },
   planet: {
     label: "Planetary / habitat risk",
     unit: "system",
-    blurb: "Stress a civilisation or habitat: life-support, governance, and ecology.",
+    blurb: "Illustrative thought experiment: stress a simplified habitat model. Not a predictive model.",
   },
 };
 
@@ -113,7 +113,8 @@ export interface StressorNode {
   novelty: number;
   description: string;
   horizon: "now" | "1y" | "5y";
-  source: "catalogue" | "generated";
+  source: "catalogue" | "generated" | "human";
+  split: "train" | "holdout";
 }
 
 export interface AttractorNode {
@@ -137,6 +138,7 @@ export interface ResidueNode {
   sourcePattern?: string | null;
   estimatedCost?: "low" | "med" | "high";
   integrated: boolean;
+  source?: "catalogue" | "generated" | "human";
 }
 
 /** One entry per matrix "1" — a stressor affects a component. */
@@ -158,4 +160,33 @@ export interface Scenario {
   projectId: string;
   name: string;
   enabledStressorIds: string[];
+  trainStressorIds: string[];
+  holdoutStressorIds: string[];
+}
+
+export interface ResidueProposal {
+  kind: "residue";
+  stressorId: string;
+  attractor: { name: string; description: string; whyDrifts: string };
+  residue: {
+    name: string;
+    intent: string;
+    minimalChangeDescription: string;
+    stackFitCitations: string[];
+    estimatedCost: "low" | "med" | "high";
+    sourcePattern: string | null;
+    appliesToStressors: string[];
+  };
+  grounded: boolean;
+  ungroundedCitations: string[];
+  missingCitations: boolean;
+}
+
+export interface ArchitectureProposal {
+  kind: "architecture";
+  summary: string;
+  addComponents: { name: string; kind: string; responsibilities: string[]; techAssumptions: string[] }[];
+  addEdges: { from: string; to: string; kind: string }[];
+  rejectedEdges: { from: string; to: string; kind: string; reason: string }[];
+  notes: string;
 }

@@ -1,13 +1,14 @@
 /**
- * Contagion matrix — TS port of the skill's scripts/contagion_matrix.py.
+ * Contagion matrix — residue × stressor coverage and residue–residue coupling.
  *
- * Given the residue_stack, stressors and user-authored couplings, computes:
- *   incidence          binary residue x stressor matrix
+ * Given the residue stack, stressors and user-authored couplings, computes:
+ *   incidence          binary residue × stressor matrix
  *   residue_load       per-residue count of stressors addressed
- *   stressor_coverage  per-stressor presence flag (min(1, count))
- *   coupling_matrix    residue x residue, explicit couplings + shared-stressor bonus
- *   brittleness_rank   top 5 by load * average outgoing coupling
- *   hotspots           residues at/above the 75th percentile of load*brittleness
+ *   stressor_coverage  per-stressor count of residues that address it (unclamped)
+ *   uncovered_stressors stressors with coverage 0
+ *   coupling_matrix    residue × residue, explicit couplings + shared-stressor bonus
+ *   brittleness_rank   top 5 by each residue's own load × average outgoing coupling
+ *   hotspots           residues at/above the 75th percentile of load×brittleness
  *   orphan_residues    residues with no applies_to_stressors
  */
 import type { Contagion, Coupling, Residue, Stressor } from "../schema.js";
@@ -33,7 +34,6 @@ export function buildCouplingMatrix(residues: Residue[], couplings: Coupling[]):
   const rIndex = new Map(residues.map((r, i) => [r.id, i]));
   const matrix: number[][] = Array.from({ length: n }, () => new Array<number>(n).fill(0));
 
-  // explicit user couplings (symmetric)
   for (const c of couplings) {
     const i = rIndex.get(c.from_residue);
     const j = rIndex.get(c.to_residue);
@@ -43,7 +43,6 @@ export function buildCouplingMatrix(residues: Residue[], couplings: Coupling[]):
     matrix[j]![i] = Math.max(matrix[j]![i]!, w);
   }
 
-  // shared-stressor heuristic on top
   const stressorSets = residues.map((r) => new Set(r.applies_to_stressors ?? []));
   for (let i = 0; i < n; i++) {
     for (let j = i + 1; j < n; j++) {
@@ -65,7 +64,7 @@ export function computeContagion(
   couplings: Coupling[] = [],
 ): Contagion {
   if (residues.length === 0) {
-    throw new Error("residue_stack is empty; run dedupe first");
+    throw new Error("residue_stack is empty; add at least one residue first");
   }
 
   const incidence = buildIncidence(residues, stressors);
@@ -77,14 +76,15 @@ export function computeContagion(
   });
 
   const stressorCoverage: Record<string, number> = {};
+  const uncoveredStressors: string[] = [];
   if (stressors.length > 0) {
     stressors.forEach((s, j) => {
       const count = incidence.reduce((acc, row) => acc + row[j]!, 0);
-      stressorCoverage[s.id] = pyRound(Math.min(1.0, count / 1.0), 3);
+      stressorCoverage[s.id] = count;
+      if (count === 0) uncoveredStressors.push(s.id);
     });
   }
 
-  // brittleness: load * avg outgoing coupling
   const n = residues.length;
   const brittleness = residues.map((r, i) => {
     const rowSum = couplingMatrix[i]!.reduce((a, b) => a + b, 0);
@@ -106,27 +106,27 @@ export function computeContagion(
     }
     return { residue_id: r.id, score, why };
   });
-  const sortedBrittleness = [...brittleness].sort((a, b) => b.score - a.score);
-  const brittlenessRank = sortedBrittleness.slice(0, 5);
+  const brittlenessById = new Map(brittleness.map((b) => [b.residue_id, b]));
+  const brittlenessRank = [...brittleness].sort((a, b) => b.score - a.score).slice(0, 5);
 
-  // hotspots: top-quartile by load * brittleness score.
-  // NOTE: the skill's contagion_matrix.py zips residues (stack order) against the
-  // *sorted* brittleness list, so residues[i] is paired with the i-th highest
-  // brittleness score rather than its own. We replicate that exactly for parity.
-  const combinedScores = residues.map((r, i) => ({
-    id: r.id,
-    score: residueLoad[r.id]! * sortedBrittleness[i]!.score,
-  }));
+  // Pair each residue with its own brittleness, then rank numerically.
+  const combinedScores = residues.map((r) => {
+    const own = brittlenessById.get(r.id);
+    return {
+      id: r.id,
+      score: residueLoad[r.id]! * (own?.score ?? 0),
+    };
+  });
   const positive = combinedScores.filter((c) => c.score > 0).map((c) => c.score);
   const threshold = positive.length > 0 ? percentile(positive, 75) : 0;
-  let hotspots = combinedScores
+  const hotspots = combinedScores
     .filter((c) => c.score >= threshold && c.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5)
     .map((c) => ({
       residue_id: c.id,
       reason: `load*brittleness=${pyFloatStr(pyRound(c.score, 3))} >= 75th percentile (${pyFloatStr(pyRound(threshold, 3))})`,
     }));
-  hotspots.sort((a, b) => (a.reason < b.reason ? 1 : a.reason > b.reason ? -1 : 0));
-  hotspots = hotspots.slice(0, 5);
 
   const orphanResidues = residues
     .filter((r) => (r.applies_to_stressors ?? []).length === 0)
@@ -136,6 +136,7 @@ export function computeContagion(
     couplings,
     incidence,
     stressor_coverage: stressorCoverage,
+    uncovered_stressors: uncoveredStressors,
     residue_load: residueLoad,
     coupling_matrix: couplingMatrix.map((row) => row.map((v) => pyRound(v, 3))),
     brittleness_rank: brittlenessRank,

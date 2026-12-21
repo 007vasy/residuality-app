@@ -1,5 +1,6 @@
 export * from "./schema.js";
 export * from "./domain.js";
+export * from "./citations.js";
 export * from "./stressor-categories.js";
 export * from "./compute/util.js";
 export * from "./compute/contagion.js";

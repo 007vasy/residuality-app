@@ -1,17 +1,18 @@
 import type { SeedSpec } from "../seed-spec.js";
 
 /**
- * Country / national-risk examples. Original stress analyses grounded only in
- * publicly-known structural facts about each nation. Residues describe the kind of
+ * Country / national-risk examples. Illustrative thought experiments, not
+ * predictive models of any nation. Original sketches grounded only in
+ * publicly-known structural facts. Residues describe the kind of
  * policy/institutional control that would need to exist to survive the attractor —
  * flagged as gaps where no such control is publicly established. Not political
- * advocacy; a resilience stress-test of an operating model.
+ * advocacy.
  */
 
 const hungary: SeedSpec = {
   name: "Hungary",
   domain: "country",
-  description: "A small, open, export-oriented EU member economy in Central Europe.",
+  description: "Thought experiment: a small, open, export-oriented EU member economy in Central Europe. Not a forecast.",
   summary: "EU-integrated manufacturing hub reliant on automotive exports, EU funds, and imported energy.",
   facts: [
     "Small open economy; exports (esp. automotive) are a large share of GDP",
@@ -76,7 +77,7 @@ const hungary: SeedSpec = {
 const australia: SeedSpec = {
   name: "Australia",
   domain: "country",
-  description: "A resource-rich, trade-exposed island democracy in the Asia-Pacific.",
+  description: "Thought experiment: a resource-rich, trade-exposed island democracy in the Asia-Pacific. Not a forecast.",
   summary: "Commodity exports (iron ore, coal, LNG) fund an urban services economy exposed to one dominant trade partner and a harsh climate.",
   facts: [
     "Commodity exports (iron ore, coal, gas) are a huge share of trade",
@@ -140,7 +141,7 @@ const australia: SeedSpec = {
 const usa: SeedSpec = {
   name: "United States",
   domain: "country",
-  description: "A large, diversified, reserve-currency federal democracy.",
+  description: "Thought experiment: a large, diversified, reserve-currency federal democracy. Not a forecast.",
   summary: "A continental economy anchored by the reserve currency, deep capital markets, tech + military primacy, and federal institutions.",
   facts: [
     "The dollar is the global reserve currency; deep capital markets",
@@ -204,7 +205,7 @@ const usa: SeedSpec = {
 const china: SeedSpec = {
   name: "China",
   domain: "country",
-  description: "A large, state-directed, manufacturing-and-export superpower.",
+  description: "Thought experiment: a large, state-directed, manufacturing-and-export superpower. Not a forecast.",
   summary: "A vast manufacturing base + directed capital drive growth under one-party governance, facing demographics, debt, and external decoupling.",
   facts: [
     "World's manufacturing hub; exports + investment drive growth",
@@ -268,7 +269,7 @@ const china: SeedSpec = {
 const argentina: SeedSpec = {
   name: "Argentina",
   domain: "country",
-  description: "A resource-rich economy with a recurring history of inflation and debt crises.",
+  description: "Thought experiment: a resource-rich economy with a recurring history of inflation and debt crises. Not a forecast.",
   summary: "Rich in agriculture + energy + lithium, but recurrently trapped in inflation, FX shortages, and debt-default cycles.",
   facts: [
     "Major agricultural exporter (soy, beef, grains); large FX earner",
