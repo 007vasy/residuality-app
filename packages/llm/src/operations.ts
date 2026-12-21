@@ -1,8 +1,9 @@
 /**
- * High-level residuality LLM operations. Each returns validated, app-shaped data
- * that the API/MCP layers persist to Neo4j. Provider-agnostic — takes any LlmClient.
+ * High-level LLM operations. Each returns validated, reviewable data.
+ * Residue and architecture results are proposals: callers persist only after a
+ * human accepts them. Provider-agnostic — takes any LlmClient.
  */
-import { STRESSOR_CATEGORIES } from "@stressforge/core";
+import { COMPONENT_KINDS, EDGE_KINDS, STRESSOR_CATEGORIES, groundCitations } from "@stressforge/core";
 import { extractJson, type LlmClient } from "./client.js";
 import {
   architectureEditPrompt,
@@ -75,6 +76,9 @@ export interface DerivedAttractorResidue {
     estimatedCost: "low" | "med" | "high";
     sourcePattern: string | null;
   };
+  grounded: boolean;
+  ungroundedCitations: string[];
+  missingCitations: boolean;
 }
 
 export async function deriveAttractorResidue(
@@ -86,6 +90,11 @@ export async function deriveAttractorResidue(
     model?: string;
   },
 ): Promise<DerivedAttractorResidue> {
+  if (args.userStackFacts.length === 0) {
+    throw new Error(
+      "Cannot derive a residue: no confirmed stack facts. Add real stack facts first so citations can be checked.",
+    );
+  }
   const prompt = attractorResiduePrompt({
     arch: args.arch,
     userStackFacts: args.userStackFacts,
@@ -95,11 +104,8 @@ export async function deriveAttractorResidue(
   const raw = extractJson<Record<string, any>>(text);
   const a = raw.attractor ?? {};
   const r = raw.residue ?? {};
-  const citations = Array.isArray(r.stack_fit_citations) && r.stack_fit_citations.length
-    ? r.stack_fit_citations.map(String)
-    : args.userStackFacts.length
-      ? [args.userStackFacts[0]!]
-      : ["(unspecified stack)"];
+  const citations = Array.isArray(r.stack_fit_citations) ? r.stack_fit_citations.map(String) : [];
+  const grounding = groundCitations(citations, args.userStackFacts);
   const cost = ["low", "med", "high"].includes(String(r.estimated_cost)) ? String(r.estimated_cost) : "med";
   return {
     attractor: {
@@ -115,6 +121,9 @@ export async function deriveAttractorResidue(
       estimatedCost: cost as "low" | "med" | "high",
       sourcePattern: r.source_pattern != null ? String(r.source_pattern) : null,
     },
+    grounded: !grounding.missing && grounding.ungrounded.length === 0 && grounding.grounded.length > 0,
+    ungroundedCitations: grounding.ungrounded,
+    missingCitations: grounding.missing,
   };
 }
 
@@ -122,11 +131,24 @@ export interface ArchitectureEdit {
   summary: string;
   addComponents: { name: string; kind: string; responsibilities: string[]; techAssumptions: string[] }[];
   addEdges: { from: string; to: string; kind: string }[];
+  rejectedEdges: { from: string; to: string; kind: string; reason: string }[];
   notes: string;
 }
 
-const COMPONENT_KINDS = new Set(["service", "datastore", "queue", "client", "external", "human", "device", "edge"]);
-const EDGE_KINDS = new Set(["sync", "async", "data", "human", "device"]);
+const COMPONENT_KIND_SET = new Set<string>(COMPONENT_KINDS);
+const EDGE_KIND_SET = new Set<string>(EDGE_KINDS);
+
+function resolveEndpoint(
+  raw: string,
+  componentIds: Set<string>,
+  names: Set<string>,
+): { ok: true; value: string } | { ok: false; reason: string } {
+  const value = raw.trim();
+  if (!value) return { ok: false, reason: "empty endpoint" };
+  if (componentIds.has(value)) return { ok: true, value };
+  if (names.has(value.toLowerCase())) return { ok: true, value };
+  return { ok: false, reason: `unknown endpoint '${value}'` };
+}
 
 export async function editArchitecture(
   client: LlmClient,
@@ -138,22 +160,49 @@ export async function editArchitecture(
   const addComponents = (Array.isArray(raw.add_components) ? raw.add_components : [])
     .map((c: Record<string, unknown>) => ({
       name: String(c.name ?? "").trim(),
-      kind: COMPONENT_KINDS.has(String(c.kind)) ? String(c.kind) : "service",
+      kind: COMPONENT_KIND_SET.has(String(c.kind)) ? String(c.kind) : "service",
       responsibilities: Array.isArray(c.responsibilities) ? c.responsibilities.map(String) : [],
       techAssumptions: Array.isArray(c.tech_assumptions) ? c.tech_assumptions.map(String) : [],
     }))
     .filter((c: { name: string }) => c.name.length > 0);
-  const addEdges = (Array.isArray(raw.add_edges) ? raw.add_edges : [])
-    .map((e: Record<string, unknown>) => ({
-      from: String(e.from ?? "").trim(),
-      to: String(e.to ?? "").trim(),
-      kind: EDGE_KINDS.has(String(e.kind)) ? String(e.kind) : "sync",
-    }))
-    .filter((e: { from: string; to: string }) => e.from && e.to);
+
+  const componentIds = new Set(args.arch.components.map((c) => c.id));
+  const names = new Set([
+    ...args.arch.components.map((c) => c.name.toLowerCase()),
+    ...addComponents.map((c: { name: string }) => c.name.toLowerCase()),
+  ]);
+
+  const addEdges: ArchitectureEdit["addEdges"] = [];
+  const rejectedEdges: ArchitectureEdit["rejectedEdges"] = [];
+  for (const e of Array.isArray(raw.add_edges) ? raw.add_edges : []) {
+    const fromRaw = String((e as Record<string, unknown>).from ?? "").trim();
+    const toRaw = String((e as Record<string, unknown>).to ?? "").trim();
+    const kind = EDGE_KIND_SET.has(String((e as Record<string, unknown>).kind))
+      ? String((e as Record<string, unknown>).kind)
+      : "sync";
+    const from = resolveEndpoint(fromRaw, componentIds, names);
+    const to = resolveEndpoint(toRaw, componentIds, names);
+    if (!from.ok || !to.ok) {
+      rejectedEdges.push({
+        from: fromRaw,
+        to: toRaw,
+        kind,
+        reason: !from.ok ? from.reason : (to as { reason: string }).reason,
+      });
+      continue;
+    }
+    if (from.value === to.value) {
+      rejectedEdges.push({ from: fromRaw, to: toRaw, kind, reason: "self-loop" });
+      continue;
+    }
+    addEdges.push({ from: from.value, to: to.value, kind });
+  }
+
   return {
     summary: String(raw.summary ?? args.arch.summary),
     addComponents,
     addEdges,
+    rejectedEdges,
     notes: String(raw.notes ?? ""),
   };
 }

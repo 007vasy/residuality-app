@@ -2,7 +2,7 @@
   "name": "stressforge",
   "version": "0.1.0",
   "private": true,
-  "description": "Open-source, Neo4j-backed collaborative tool for Residuality Theory: model architectures, toggle stressors, and see resilience risk in real time.",
+  "description": "Open-source, Neo4j-backed collaborative tool for architecture stress-testing: model systems, toggle stressors, and inspect honest diagnostics.",
   "license": "Apache-2.0",
   "type": "module",
   "engines": {

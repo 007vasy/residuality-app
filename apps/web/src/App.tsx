@@ -141,7 +141,7 @@ function Home({
         <h2 style={{ marginTop: 0 }}>Explore the risk gallery</h2>
         <div className="muted">
           Every example below is public and read-only — no account needed. Sign in to create and stress-test your own
-          systems. Four modes: software architecture, company, country, and planetary/habitat risk.
+          systems. Country and planetary examples are illustrative thought experiments, not predictive models.
         </div>
       </div>
 
@@ -273,9 +273,9 @@ function AboutModal({ onClose }: { onClose: () => void }) {
     <Modal onClose={onClose}>
       <h2 style={{ marginTop: 0 }}>🔨 StressForge</h2>
       <p>
-        A resilient-architecture &amp; risk simulator. Model a system — software, a company, a country, or a
-        planet/habitat — as components, simulate a diverse set of stressors, and watch the incidence matrix, coupling
-        (K), and resilience score respond in real time.
+        A stress-testing harness for architecture thinking. Model a system as components, simulate a diverse set of
+        stressors, and inspect incidence, coupling (K), uncovered stressors, and a hold-out split. Country and planetary
+        gallery items are thought experiments, not forecasts.
       </p>
       <p className="muted" style={{ fontSize: 12, lineHeight: 1.6 }}>
         StressForge is an original tool. Its method is inspired by publicly available ideas from complexity science and

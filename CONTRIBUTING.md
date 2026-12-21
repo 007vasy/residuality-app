@@ -9,7 +9,7 @@ Thanks for your interest in improving StressForge!
 - You may use concepts, steps, terminology, and examples that are already public: the open ScienceDirect papers (2020+), public conference decks (e.g. Jfokus 2022), public YouTube talks, Eric Normand's Substack summary (matrix process, coupon-banner example), and general complexity science (Kauffman NK networks, attractors, NKP, incidence matrices, contagion analysis).
 - **Do not** reproduce verbatim text, specific private examples, diagrams, phrasing, or the deeper philosophical sections that appear **only** in the paid Leanpub book *"Residues"* or in paid workshops.
 - **When unsure whether something is public, default to "do not include"** — replace it with a generic or original implementation.
-- Keep the app original in UI, code, naming, and flow. Use the generic in-app vocabulary (Stressors, Resilient Elements / residues, Attractors, Stress Simulation, Resilience Score). Do **not** use "Residuality" as a product name or in marketing/UI copy — it appears only as an academic citation in About / `PUBLIC-SOURCES.md`.
+- Keep the app original in UI, code, naming, and flow. Use the generic in-app vocabulary (Stressors, Resilient Elements / residues, Attractors, Stress Simulation, diagnostics, hold-out). Do **not** use "Residuality" as a product name or in marketing/UI copy — it appears only as an academic citation in About / `PUBLIC-SOURCES.md`.
 
 PRs that add examples or copy must state their public source. Anything provenance-uncertain will be asked to be replaced with generic/original content.
 
@@ -31,7 +31,7 @@ Then run the API and web dev servers (see the README → Development).
 
 ## Ground rules
 
-- **The compute engine must stay faithful to the public method it implements.** `packages/core` is covered by parity tests against fixtures (`ev_charging`, `synthetic`) whose oracle sections were produced by an independent reference implementation of the public incidence-matrix / NKP algorithms. If you change an algorithm, update the tests and explain the divergence.
+- **The compute engine must stay faithful to the public method it implements.** `packages/core` reports descriptive incidence and coupling diagnostics. Tests cover honest hotspot pairing, unclamped coverage counts, citation grounding, and the train / hold-out split. If you change an algorithm, update the tests and explain the change.
 - **Type-check and test before opening a PR:** `pnpm -r typecheck && pnpm -r test`.
 - Keep the graph model and the skill's `state.json` import/export round-trip working.
 - Match the surrounding code style; no linter config is enforced yet.

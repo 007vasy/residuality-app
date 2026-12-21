@@ -102,6 +102,8 @@ export interface Stressor {
   novelty: number;
   description: string;
   horizon: string;
+  source?: string;
+  split?: "train" | "holdout";
 }
 export interface Affect {
   stressorId: string;
@@ -114,20 +116,69 @@ export interface Residue {
   intent: string;
   minimalChangeDescription: string;
   appliesToStressors: string[];
+  stackFitCitations?: string[];
   integrated: boolean;
   estimatedCost?: string;
+  source?: string;
+}
+export interface HoldoutReport {
+  trainStressorIds: string[];
+  holdoutStressorIds: string[];
+  trainCovered: string[];
+  trainUncovered: string[];
+  holdoutCovered: string[];
+  holdoutUncovered: string[];
+  leakageResidueIds: string[];
+  trainCoverage: number;
+  holdoutCoverage: number;
 }
 export interface Metrics {
   N: number;
   K: number;
-  regime: string;
   enabledStressorCount: number;
   componentCriticality: Record<string, number>;
   stressorBlastRadius: Record<string, number>;
   coupledPairs: { a: string; b: string; sharedStressors: number }[];
   hotComponents: string[];
   coverage: number;
-  residualIndex: number | null;
+  uncoveredStressors: string[];
+  ungroundedResidues: string[];
+  topCoupledResidues: { id: string; degree: number; topNeighbour: string | null; topWeight: number }[];
+  openAssumptions: string[];
+  holdout: HoldoutReport;
+}
+export interface GeneratedStressor {
+  name: string;
+  category: string;
+  novelty: number;
+  description: string;
+  horizon: "now" | "1y" | "5y";
+  affects: string[];
+}
+export interface ResidueProposal {
+  kind: "residue";
+  stressorId: string;
+  attractor: { name: string; description: string; whyDrifts: string };
+  residue: {
+    name: string;
+    intent: string;
+    minimalChangeDescription: string;
+    stackFitCitations: string[];
+    estimatedCost: "low" | "med" | "high";
+    sourcePattern: string | null;
+    appliesToStressors: string[];
+  };
+  grounded: boolean;
+  ungroundedCitations: string[];
+  missingCitations: boolean;
+}
+export interface ArchitectureProposal {
+  kind: "architecture";
+  summary: string;
+  addComponents: { name: string; kind: string; responsibilities: string[]; techAssumptions: string[] }[];
+  addEdges: { from: string; to: string; kind: string }[];
+  rejectedEdges: { from: string; to: string; kind: string; reason: string }[];
+  notes: string;
 }
 export type Domain = "software" | "company" | "city" | "country" | "planet";
 
@@ -135,8 +186,8 @@ export const DOMAIN_LABEL: Record<Domain, string> = {
   software: "Software architecture",
   company: "Company / enterprise",
   city: "City / urban",
-  country: "Country / national",
-  planet: "Planetary / habitat",
+  country: "Country / national (thought experiment)",
+  planet: "Planetary / habitat (thought experiment)",
 };
 
 export interface Project {

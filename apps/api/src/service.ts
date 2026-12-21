@@ -4,12 +4,15 @@ import type {
   ProjectService,
 } from "@stressforge/mcp";
 import type {
+  ArchitectureProposal,
   AttractorNode,
   ComponentNode,
   AnalysisState,
   ResidueNode,
+  ResidueProposal,
   StressorNode,
 } from "@stressforge/core";
+import { isGrounded } from "@stressforge/core";
 import {
   addAttractor,
   addComponent as dbAddComponent,
@@ -26,6 +29,7 @@ import {
   listResidues,
   listStressors,
   setAffects as dbSetAffects,
+  setCoupling,
   setEdge,
   updateStressor as dbUpdateStressor,
 } from "@stressforge/db";
@@ -127,8 +131,15 @@ export class ApiProjectService implements ProjectService {
     description: string;
     horizon?: string;
     affects?: string[];
+    source?: string;
+    split?: string;
   }): Promise<StressorNode> {
-    const s = await dbAddStressor({ projectId: this.projectId, source: "generated", ...input });
+    const s = await dbAddStressor({
+      projectId: this.projectId,
+      source: input.source ?? "human",
+      split: input.split ?? "train",
+      ...input,
+    });
     for (const cid of input.affects ?? []) {
       await dbSetAffects(this.projectId, s.id, cid, 1);
     }
@@ -151,15 +162,75 @@ export class ApiProjectService implements ProjectService {
     this.onChange(["metrics"]);
   }
 
-  async modifyArchitecture(instruction: string): Promise<{ notes: string; addedComponents: ComponentNode[] }> {
+  async addResidue(input: {
+    name: string;
+    intent: string;
+    minimalChangeDescription: string;
+    appliesToStressors: string[];
+    stackFitCitations: string[];
+    estimatedCost?: "low" | "med" | "high";
+    source?: string;
+  }): Promise<ResidueNode> {
+    const facts = await getUserStackFacts(this.projectId);
+    if (!isGrounded(input.stackFitCitations, facts)) {
+      throw new Error("Residue citations must match confirmed stack facts. Add or correct the citations.");
+    }
+    const residue = await addResidue({
+      projectId: this.projectId,
+      name: input.name,
+      intent: input.intent,
+      minimalChangeDescription: input.minimalChangeDescription,
+      appliesToStressors: input.appliesToStressors,
+      stackFitCitations: input.stackFitCitations,
+      estimatedCost: input.estimatedCost,
+      integrated: true,
+      source: input.source ?? "human",
+    });
+    this.onChange(["residues", "metrics"]);
+    return residue;
+  }
+
+  async addCoupling(input: {
+    fromResidue: string;
+    toResidue: string;
+    weight: number;
+    reason: string;
+  }): Promise<void> {
+    const residues = await listResidues(this.projectId);
+    const ids = new Set(residues.map((r) => r.id));
+    if (!ids.has(input.fromResidue) || !ids.has(input.toResidue)) {
+      throw new Error("Coupling endpoints must be existing residue ids");
+    }
+    if (input.fromResidue === input.toResidue) {
+      throw new Error("A residue cannot be coupled to itself");
+    }
+    await setCoupling(this.projectId, input);
+    this.onChange(["residues", "metrics"]);
+  }
+
+  async proposeArchitecture(instruction: string): Promise<ArchitectureProposal> {
     const llm = await this.requireLlm();
+    const { input } = await this.archInput();
+    const edit = await editArchitecture(llm, { arch: input, instruction });
+    return {
+      kind: "architecture",
+      summary: edit.summary,
+      addComponents: edit.addComponents,
+      addEdges: edit.addEdges,
+      rejectedEdges: edit.rejectedEdges,
+      notes: edit.notes,
+    };
+  }
+
+  async acceptArchitecture(
+    proposal: ArchitectureProposal,
+  ): Promise<{ notes: string; addedComponents: ComponentNode[] }> {
     const { input, architectureId } = await this.archInput();
     if (!architectureId) throw new Error("Project has no architecture yet");
-    const edit = await editArchitecture(llm, { arch: input, instruction });
 
     const nameToId = new Map(input.components.map((c) => [c.name.toLowerCase(), c.id]));
     const added: ComponentNode[] = [];
-    for (const c of edit.addComponents) {
+    for (const c of proposal.addComponents) {
       const created = await dbAddComponent({
         projectId: this.projectId,
         architectureId,
@@ -171,30 +242,43 @@ export class ApiProjectService implements ProjectService {
       added.push(created);
       nameToId.set(c.name.toLowerCase(), created.id);
     }
-    for (const e of edit.addEdges) {
+    const known = new Set([...input.components.map((c) => c.id), ...added.map((c) => c.id)]);
+    for (const e of proposal.addEdges) {
       const from = nameToId.get(e.from.toLowerCase()) ?? e.from;
       const to = nameToId.get(e.to.toLowerCase()) ?? e.to;
-      const known = new Set([...input.components.map((c) => c.id), ...added.map((c) => c.id)]);
-      if (known.has(from) && known.has(to)) {
-        await setEdge(this.projectId, { from, to, kind: e.kind as never });
+      if (!known.has(from) || !known.has(to)) {
+        throw new Error(`Architecture proposal edge ${e.from} -> ${e.to} has an unknown endpoint`);
       }
+      await setEdge(this.projectId, { from, to, kind: e.kind as never });
     }
     this.onChange(["architecture", "metrics"]);
-    return { notes: edit.notes, addedComponents: added };
+    return { notes: proposal.notes, addedComponents: added };
   }
 
-  async generateStressors(count: number, focus: string[]): Promise<StressorNode[]> {
+  async generateStressors(count: number, focus: string[]): Promise<unknown[]> {
     const llm = await this.requireLlm();
     const { input } = await this.archInput();
     const facts = await getUserStackFacts(this.projectId);
     const existing = (await listStressors(this.projectId)).map((s) => s.name);
-    const generated = await generateStressors(llm, {
+    return generateStressors(llm, {
       arch: input,
       userStackFacts: facts,
       existingStressorNames: existing,
       focus,
       count,
     });
+  }
+
+  async acceptGeneratedStressors(
+    generated: {
+      name: string;
+      category: string;
+      novelty: number;
+      description: string;
+      horizon?: string;
+      affects?: string[];
+    }[],
+  ): Promise<StressorNode[]> {
     const created: StressorNode[] = [];
     for (const g of generated) {
       const s = await dbAddStressor({
@@ -205,21 +289,25 @@ export class ApiProjectService implements ProjectService {
         description: g.description,
         horizon: g.horizon,
         source: "generated",
+        split: g.novelty >= 5 ? "holdout" : "train",
       });
-      for (const cid of g.affects) await dbSetAffects(this.projectId, s.id, cid, 1);
+      for (const cid of g.affects ?? []) await dbSetAffects(this.projectId, s.id, cid, 1);
       created.push(s);
     }
     this.onChange(["stressors", "metrics"]);
     return created;
   }
 
-  async deriveResidue(stressorId: string): Promise<{ attractor: AttractorNode; residue: ResidueNode }> {
+  async proposeResidue(stressorId: string): Promise<ResidueProposal> {
     const llm = await this.requireLlm();
     const { input } = await this.archInput();
     const facts = await getUserStackFacts(this.projectId);
     const stressors = await listStressors(this.projectId);
     const stressor = stressors.find((s) => s.id === stressorId);
     if (!stressor) throw new Error(`Stressor ${stressorId} not found`);
+    if (stressor.split === "holdout") {
+      throw new Error("Hold-out stressors stay unseen while the residue stack is authored. Move it to train first, or test it after freezing residues.");
+    }
 
     const derived = await deriveAttractorResidue(llm, {
       arch: input,
@@ -231,23 +319,45 @@ export class ApiProjectService implements ProjectService {
         description: stressor.description,
       },
     });
+    return {
+      kind: "residue",
+      stressorId,
+      attractor: derived.attractor,
+      residue: {
+        ...derived.residue,
+        appliesToStressors: [stressorId],
+      },
+      grounded: derived.grounded,
+      ungroundedCitations: derived.ungroundedCitations,
+      missingCitations: derived.missingCitations,
+    };
+  }
+
+  async acceptResidue(proposal: ResidueProposal): Promise<{ attractor: AttractorNode; residue: ResidueNode }> {
+    const facts = await getUserStackFacts(this.projectId);
+    if (!proposal.grounded || !isGrounded(proposal.residue.stackFitCitations, facts)) {
+      throw new Error("Cannot accept an ungrounded residue. Citations must match confirmed stack facts.");
+    }
     const attractor = await addAttractor({
       projectId: this.projectId,
-      stressorId,
-      name: derived.attractor.name,
-      description: derived.attractor.description,
-      whyDrifts: derived.attractor.whyDrifts,
+      stressorId: proposal.stressorId,
+      name: proposal.attractor.name,
+      description: proposal.attractor.description,
+      whyDrifts: proposal.attractor.whyDrifts,
     });
     const residue = await addResidue({
       projectId: this.projectId,
-      name: derived.residue.name,
-      intent: derived.residue.intent,
-      minimalChangeDescription: derived.residue.minimalChangeDescription,
-      appliesToStressors: [stressorId],
-      stackFitCitations: derived.residue.stackFitCitations,
-      sourcePattern: derived.residue.sourcePattern,
-      estimatedCost: derived.residue.estimatedCost,
+      name: proposal.residue.name,
+      intent: proposal.residue.intent,
+      minimalChangeDescription: proposal.residue.minimalChangeDescription,
+      appliesToStressors: proposal.residue.appliesToStressors.length
+        ? proposal.residue.appliesToStressors
+        : [proposal.stressorId],
+      stackFitCitations: proposal.residue.stackFitCitations,
+      sourcePattern: proposal.residue.sourcePattern,
+      estimatedCost: proposal.residue.estimatedCost,
       integrated: true,
+      source: "generated",
     });
     this.onChange(["residues", "attractors", "metrics"]);
     return { attractor, residue };
@@ -258,14 +368,17 @@ export class ApiProjectService implements ProjectService {
     return {
       N: m.N,
       K: m.K,
-      regime: m.regime,
       enabledStressorCount: m.enabledStressorCount,
       componentCriticality: m.componentCriticality,
       stressorBlastRadius: m.stressorBlastRadius,
       coupledPairs: m.coupledPairs,
       hotComponents: m.hotComponents,
       coverage: m.coverage,
-      residualIndex: m.residualIndex,
+      uncoveredStressors: m.uncoveredStressors,
+      ungroundedResidues: m.ungroundedResidues,
+      topCoupledResidues: m.topCoupledResidues,
+      openAssumptions: m.openAssumptions,
+      holdout: m.holdout,
     };
   }
 

@@ -38,7 +38,6 @@ import {
   removeMember,
   resolveApiToken,
   seedEvCharging,
-  setCoupling,
   setProjectPublic,
   setUserStackFacts,
   touchProject,
@@ -532,10 +531,11 @@ export async function buildApp(cfg: Config) {
         description: z.string().max(2000).default(""),
         horizon: z.enum(["now", "1y", "5y"]).optional(),
         affects: z.array(z.string()).max(500).optional(),
+        split: z.enum(["train", "holdout"]).optional(),
       })
       .parse(req.body);
     const svc = await serviceFor(id);
-    return { stressor: await svc!.addStressor(body) };
+    return { stressor: await svc!.addStressor({ ...body, source: "human" }) };
   });
 
   app.patch("/api/projects/:id/stressors/:sid", { preHandler: authenticate }, async (req, reply) => {
@@ -549,6 +549,7 @@ export async function buildApp(cfg: Config) {
         novelty: z.number().int().min(1).max(5).optional(),
         description: z.string().optional(),
         horizon: z.enum(["now", "1y", "5y"]).optional(),
+        split: z.enum(["train", "holdout"]).optional(),
       })
       .parse(req.body);
     const svc = await serviceFor(id);
@@ -582,14 +583,31 @@ export async function buildApp(cfg: Config) {
     return { residues: await svc!.listResidues(), attractors: await listAttractors(id) };
   });
 
+  app.post("/api/projects/:id/residues", { preHandler: authenticate }, async (req, reply) => {
+    const id = await guard(req, reply, "editor");
+    if (!id) return;
+    const body = z
+      .object({
+        name: z.string().trim().min(1).max(300),
+        intent: z.string().trim().min(1).max(2000),
+        minimalChangeDescription: z.string().trim().min(1).max(4000),
+        appliesToStressors: z.array(z.string()).min(1),
+        stackFitCitations: z.array(z.string()).min(1),
+        estimatedCost: z.enum(["low", "med", "high"]).optional(),
+      })
+      .parse(req.body);
+    const svc = await serviceFor(id);
+    return { residue: await svc!.addResidue({ ...body, source: "human" }) };
+  });
+
   app.post("/api/projects/:id/couplings", { preHandler: authenticate }, async (req, reply) => {
     const id = await guard(req, reply, "editor");
     if (!id) return;
     const body = z
       .object({ fromResidue: z.string(), toResidue: z.string(), weight: z.number().min(0).max(1), reason: z.string() })
       .parse(req.body);
-    await setCoupling(id, body);
-    broadcastChange(id, ["residues", "metrics"]);
+    const svc = await serviceFor(id);
+    await svc!.addCoupling(body);
     return { ok: true };
   });
 
@@ -603,7 +621,14 @@ export async function buildApp(cfg: Config) {
   app.post("/api/projects/:id/scenarios", { preHandler: authenticate }, async (req, reply) => {
     const id = await guard(req, reply, "editor");
     if (!id) return;
-    const body = z.object({ name: z.string().min(1), enabledStressorIds: z.array(z.string()) }).parse(req.body);
+    const body = z
+      .object({
+        name: z.string().min(1),
+        enabledStressorIds: z.array(z.string()),
+        trainStressorIds: z.array(z.string()).optional(),
+        holdoutStressorIds: z.array(z.string()).optional(),
+      })
+      .parse(req.body);
     const scenario = await createScenario({ projectId: id, ...body });
     broadcastChange(id, ["scenarios"]);
     return { scenario };
@@ -613,7 +638,14 @@ export async function buildApp(cfg: Config) {
     const id = await guard(req, reply, "editor");
     if (!id) return;
     const { scid } = req.params as { scid: string };
-    const patch = z.object({ name: z.string().optional(), enabledStressorIds: z.array(z.string()).optional() }).parse(req.body);
+    const patch = z
+      .object({
+        name: z.string().optional(),
+        enabledStressorIds: z.array(z.string()).optional(),
+        trainStressorIds: z.array(z.string()).optional(),
+        holdoutStressorIds: z.array(z.string()).optional(),
+      })
+      .parse(req.body);
     const scenario = await updateScenario(id, scid, patch);
     broadcastChange(id, ["scenarios"]);
     return { scenario };
@@ -720,7 +752,7 @@ export async function buildApp(cfg: Config) {
       const body = z
         .object({ count: z.number().int().min(1).max(60).default(30), focus: z.array(z.string()).default([]) })
         .parse(req.body ?? {});
-      await aiEndpoint(req, reply, (svc) => svc.generateStressors(body.count, body.focus));
+      await aiEndpoint(req, reply, async (svc) => ({ proposals: await svc.generateStressors(body.count, body.focus) }));
     },
   );
 
@@ -729,7 +761,7 @@ export async function buildApp(cfg: Config) {
     { preHandler: authenticate, ...aiRateLimit },
     async (req, reply) => {
       const body = z.object({ stressorId: z.string() }).parse(req.body);
-      await aiEndpoint(req, reply, (svc) => svc.deriveResidue(body.stressorId));
+      await aiEndpoint(req, reply, (svc) => svc.proposeResidue(body.stressorId));
     },
   );
 
@@ -738,9 +770,82 @@ export async function buildApp(cfg: Config) {
     { preHandler: authenticate, ...aiRateLimit },
     async (req, reply) => {
       const body = z.object({ instruction: z.string().min(1) }).parse(req.body);
-      await aiEndpoint(req, reply, (svc) => svc.modifyArchitecture(body.instruction));
+      await aiEndpoint(req, reply, (svc) => svc.proposeArchitecture(body.instruction));
     },
   );
+
+  app.post("/api/projects/:id/ai/accept-stressors", { preHandler: authenticate }, async (req, reply) => {
+    const id = await guard(req, reply, "editor");
+    if (!id) return;
+    const body = z
+      .object({
+        stressors: z.array(
+          z.object({
+            name: z.string(),
+            category: z.string(),
+            novelty: z.number().int().min(1).max(5),
+            description: z.string(),
+            horizon: z.enum(["now", "1y", "5y"]).optional(),
+            affects: z.array(z.string()).optional(),
+          }),
+        ),
+      })
+      .parse(req.body);
+    const svc = await serviceFor(id);
+    return { stressors: await svc!.acceptGeneratedStressors(body.stressors) };
+  });
+
+  app.post("/api/projects/:id/ai/accept-residue", { preHandler: authenticate }, async (req, reply) => {
+    const id = await guard(req, reply, "editor");
+    if (!id) return;
+    const proposal = z
+      .object({
+        kind: z.literal("residue"),
+        stressorId: z.string(),
+        attractor: z.object({ name: z.string(), description: z.string(), whyDrifts: z.string() }),
+        residue: z.object({
+          name: z.string(),
+          intent: z.string(),
+          minimalChangeDescription: z.string(),
+          stackFitCitations: z.array(z.string()),
+          estimatedCost: z.enum(["low", "med", "high"]),
+          sourcePattern: z.string().nullable(),
+          appliesToStressors: z.array(z.string()),
+        }),
+        grounded: z.boolean(),
+        ungroundedCitations: z.array(z.string()),
+        missingCitations: z.boolean(),
+      })
+      .parse(req.body);
+    const svc = await serviceFor(id);
+    return await svc!.acceptResidue(proposal);
+  });
+
+  app.post("/api/projects/:id/ai/accept-architecture", { preHandler: authenticate }, async (req, reply) => {
+    const id = await guard(req, reply, "editor");
+    if (!id) return;
+    const proposal = z
+      .object({
+        kind: z.literal("architecture"),
+        summary: z.string(),
+        addComponents: z.array(
+          z.object({
+            name: z.string(),
+            kind: z.string(),
+            responsibilities: z.array(z.string()),
+            techAssumptions: z.array(z.string()),
+          }),
+        ),
+        addEdges: z.array(z.object({ from: z.string(), to: z.string(), kind: z.string() })),
+        rejectedEdges: z
+          .array(z.object({ from: z.string(), to: z.string(), kind: z.string(), reason: z.string() }))
+          .default([]),
+        notes: z.string(),
+      })
+      .parse(req.body);
+    const svc = await serviceFor(id);
+    return await svc!.acceptArchitecture(proposal);
+  });
 
   // ---- MCP server (per-project bearer token) ----
   app.post("/mcp", authRateLimit, async (req, reply) => {

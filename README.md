@@ -1,6 +1,6 @@
 # StressForge — Resilient Architecture & Risk Simulator
 
-Open-source, self-hostable tool to **stress-test software architectures**. Model your system as components, throw a diverse set of **stressors** at it, and **toggle them on and off to watch your resilience risk recompute live** — which components light up, how coupled the system is (K), whether it sits *frozen*, at the *edge of chaos*, or *chaotic*, a single **Resilience Score**, and how well your **resilient elements** (mitigations) cover the risk.
+Open-source, self-hostable tool to **stress-test architecture thinking**. Model your system as components, throw a diverse set of **stressors** at it, and **toggle them on and off to watch diagnostics recompute live** — which components light up, how coupled the system is (K), which stressors are uncovered, which residues are ungrounded, and how a frozen residue stack fares against a hold-out split.
 
 Backed by **Neo4j** (an incidence matrix is naturally a graph). Bring your own LLM key (**BYOK**) to have an AI assistant generate stressors, derive mitigations, and edit the architecture — or drive the whole thing from **Claude Code / Claude Desktop via the built-in MCP server**. Teams collaborate on multiple architectures with live updates.
 
@@ -21,10 +21,10 @@ Register an account, create a project, click **Seed demo** to load an example, o
 StressForge is an **original** tool — original UI, code, naming, and flow. Its *method* digitises ideas that are **publicly documented** in complexity science and software-architecture research:
 
 - **Incidence / adjacency matrices** and their row/column analysis
-- **Kauffman-style coupling and criticality** (the NKP model; average coupling `K`; the "edge of chaos")
+- **Kauffman-style coupling** (average coupling `K` on an incidence matrix)
 - **Attractors** and network dynamics
 - **Stressor simulation** (random simulation of environmental perturbations) and **contagion / coupling analysis**
-- **Naive vs. resilient** architecture comparison and an empirical **hold-out** test
+- **Naive vs. resilient** architecture comparison and an empirical **hold-out** test (train stressors author the residue stack; hold-out stressors stay unseen until the stack is frozen)
 
 The concrete public sources are listed in [`PUBLIC-SOURCES.md`](./PUBLIC-SOURCES.md), the most accessible being B. O'Reilly, *["An Introduction to Residuality Theory," Procedia CS 170 (2020)](https://www.sciencedirect.com/science/article/pii/S1877050920305585)*.
 
@@ -41,9 +41,9 @@ The concrete public sources are listed in [`PUBLIC-SOURCES.md`](./PUBLIC-SOURCES
 | **Attractor** | The *business* state the system drifts into under a stressor if you do nothing. |
 | **Resilient element** (residue) | The minimal architectural change that lets the business survive an attractor. |
 | **Incidence matrix** | Stressor × component: a cell is "1" if the stressor hits the component. Rows/columns reveal blast radius and criticality. |
-| **Coupling (K)** | Two components are coupled if a single stressor hits both. Average coupling per component; high K → chaotic, low K → frozen. |
-| **Criticality / edge of chaos** | The regime the system sits in: `frozen` (rigid), `edge` (adaptive — the target), `chaotic` (cascading). |
-| **Resilience Score** | A single 0–100 roll-up of coverage, regime, and coupling for at-a-glance risk. |
+| **Coupling (K)** | Two components are coupled if a single stressor hits both (or an architecture edge joins them). Average coupling per component. A descriptive graph number, not a grade. |
+| **Hold-out split** | Stressors marked `train` are used while residues are authored. Stressors marked `holdout` stay unseen until the residue stack is frozen, then test whether those residues still apply. |
+| **Diagnostics** | Raw, falsifiable lists: uncovered stressors, ungrounded residues, top-coupled residues, open assumptions, hold-out gaps. |
 
 ## Four modes + a public gallery
 
@@ -51,18 +51,20 @@ StressForge stress-tests any system, not just software. Every project has a **do
 
 - **Software architecture** — services, datastores, integrations.
 - **Company / enterprise** — value chain, functions, dependencies.
-- **Country / national** — institutions, sectors, critical dependencies.
-- **Planetary / habitat** — life-support, governance, ecology.
+- **Country / national** — illustrative thought experiments about institutions, sectors, and critical dependencies. Not forecasts.
+- **Planetary / habitat** — illustrative thought experiments about life-support, governance, and ecology. Not predictive models.
 
-It ships with **14 curated public examples** across these modes — gstack, Linux, Ethereum, Solana, Zcash; Hungary, Australia, USA, China, Argentina; Earth, a hypothetical Mars city-state, an O'Neill cylinder, and a generational ship — each a full stress analysis (stressors across 9 categories with mitigations). The whole gallery is **public and read-only without any login**; sign in (email, or Google / X on production deployments) only to create and edit your own. A cross-example **stressor library** aggregates every distinct stressor for reuse.
+It ships with **curated public examples** across these modes — software and company sketches, plus country and planetary **thought experiments** (Hungary, Australia, USA, China, Argentina; Earth, a hypothetical Mars city-state, an O'Neill cylinder, and a generational ship). Each is an illustrative stress sketch, not a predictive model. The whole gallery is **public and read-only without any login**; sign in (email, or Google / X on production deployments) only to create and edit your own. A cross-example **stressor library** aggregates every distinct stressor for reuse.
 
-> The country/planet examples are resilience stress-tests of an operating model, not political advocacy. Mitigations are written as "the kind of control that *would* need to exist" and flagged as gaps where no such control is publicly established — see [`PUBLIC-SOURCES.md`](./PUBLIC-SOURCES.md) and the [Public-Only Policy](./CONTRIBUTING.md#public-only-policy).
+> The country/planet examples are thought experiments about an operating model, not political advocacy or forecasts. Mitigations are written as "the kind of control that *would* need to exist" and flagged as gaps where no such control is publicly established — see [`PUBLIC-SOURCES.md`](./PUBLIC-SOURCES.md) and the [Public-Only Policy](./CONTRIBUTING.md#public-only-policy).
 
 ## Features
 
-- **Interactive incidence matrix** — the centerpiece. Toggle a stressor and every metric recomputes live: per-component criticality (heat), coupling K, regime, Resilience Score, coverage.
+- **Interactive incidence matrix** — the centerpiece. Toggle a stressor and diagnostics recompute live: per-component criticality (heat), coupling K, uncovered stressors, hold-out gaps.
 - **Live architecture graph** — nodes sized/coloured by live criticality; hotspots highlighted.
-- **BYOK AI actions** — with your own key: generate a diverse stressor set (incl. "suggest wild stressors"), derive the attractor + minimal resilient element for any stressor, and edit the architecture from a natural-language instruction.
+- **Human-first authoring** — add stressors and residues yourself. `"human"` is a first-class source.
+- **BYOK AI proposals** — with your own key: generate candidate stressors, propose an attractor + residue, and propose architecture edits. Nothing is saved until a human reviews and accepts. Residues whose citations are not confirmed stack facts are flagged and cannot be accepted.
+- **Hold-out split** — mark stressors as train or hold-out. Residues are authored against train stressors; hold-out stressors test the frozen stack.
 - **MCP server** — drive the same operations from Claude Code / Desktop; changes appear live in the web UI.
 - **Multi-user collaboration** — email/password auth, project roles (owner/editor/viewer), WebSocket live updates.
 - **Portable analysis JSON** import/export.
@@ -89,7 +91,7 @@ apps/
   api/    Fastify — REST + SSE + WebSocket + mounted MCP endpoint (/mcp)
   web/    React + Vite — matrix, graph, metrics, stressor board, settings
 packages/
-  core/   Zod schema + compute engine (criticality, contagion, incidence), unit-tested for parity
+  core/   Zod schema + compute engine (coupling K, contagion, incidence, hold-out), unit-tested
   db/     Neo4j driver, constraints, Cypher queries, demo seed
   llm/    Provider-agnostic Claude client + prompts
   mcp/    MCP server + tools

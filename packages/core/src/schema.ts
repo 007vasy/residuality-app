@@ -2,7 +2,7 @@
  * Zod schema for the portable analysis JSON (schema v1.0) — the single validation
  * contract shared by the REST API, the MCP server, and import/export. It models the
  * public method's entities: architecture, stressors, attractors, residues (resilient
- * elements), the contagion/coupling matrix, and the criticality (NKP) roll-up.
+ * elements), the contagion/coupling matrix, and descriptive coupling diagnostics.
  */
 import { z } from "zod";
 
@@ -32,7 +32,9 @@ export const STRESSOR_CATEGORIES = [
 ] as const;
 
 export const HORIZONS = ["now", "1y", "5y"] as const;
-export const STRESSOR_SOURCES = ["catalogue", "generated"] as const;
+export const STRESSOR_SOURCES = ["catalogue", "generated", "human"] as const;
+export const RESIDUE_SOURCES = ["catalogue", "generated", "human"] as const;
+export const STRESSOR_SPLITS = ["train", "holdout"] as const;
 export const MODES = ["analyze", "wizard", "iterate", "contagion-only"] as const;
 export const FOCUS_AREAS = ["security", "cost", "regulatory", "performance", "safety"] as const;
 export const REGIMES = ["frozen", "edge", "chaotic"] as const;
@@ -74,6 +76,7 @@ export const stressorSchema = z.object({
   description: z.string(),
   horizon: z.enum(HORIZONS).default("now"),
   source: z.enum(STRESSOR_SOURCES).default("generated"),
+  split: z.enum(STRESSOR_SPLITS).default("train"),
 });
 
 export const mergeLogEntrySchema = z.object({
@@ -93,6 +96,7 @@ export const residueSchema = z.object({
   stack_fit_citations: z.array(z.string()).min(1),
   source_pattern: z.string().nullable().optional(),
   estimated_cost: z.enum(COST_LEVELS).optional(),
+  source: z.enum(RESIDUE_SOURCES).optional(),
   merge_log: z.array(mergeLogEntrySchema).optional(),
 });
 
@@ -119,6 +123,7 @@ export const contagionSchema = z.object({
   couplings: z.array(couplingSchema).optional(),
   incidence: z.array(z.array(z.number().int().min(0).max(1))),
   stressor_coverage: z.record(z.string(), z.number()),
+  uncovered_stressors: z.array(z.string()).optional(),
   residue_load: z.record(z.string(), z.number().int().min(0)),
   coupling_matrix: z.array(z.array(z.number().min(0).max(1))),
   brittleness_rank: z.array(
@@ -140,10 +145,9 @@ export const contagionSchema = z.object({
 export const criticalitySchema = z.object({
   N: z.number().int().min(0),
   K: z.number().min(0),
-  P: z.number().min(0).max(1),
-  // The skill stores free-form "indeterminate — ..." strings alongside the enum
-  // values, so we accept any string but expose REGIMES for the canonical set.
-  regime: z.string(),
+  // Legacy fields kept optional so older analysis JSON still imports.
+  P: z.number().min(0).max(1).optional(),
+  regime: z.string().optional(),
   deltas: z
     .array(
       z.object({
@@ -152,6 +156,7 @@ export const criticalitySchema = z.object({
       }),
     )
     .optional(),
+  notes: z.array(z.string()).optional(),
 });
 
 export const historyEntrySchema = z.object({
@@ -196,3 +201,6 @@ export type ComponentKind = (typeof COMPONENT_KINDS)[number];
 export type EdgeKind = (typeof EDGE_KINDS)[number];
 export type StressorCategory = (typeof STRESSOR_CATEGORIES)[number];
 export type Regime = (typeof REGIMES)[number];
+export type StressorSource = (typeof STRESSOR_SOURCES)[number];
+export type ResidueSource = (typeof RESIDUE_SOURCES)[number];
+export type StressorSplit = (typeof STRESSOR_SPLITS)[number];

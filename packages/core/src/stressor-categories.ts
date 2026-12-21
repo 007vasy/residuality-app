@@ -114,3 +114,4 @@ export const STRESSOR_CATEGORY_META: CategoryMeta[] = [
 export const BORING_SCORE_THRESHOLD = 0.6;
 export const NOVELTY_AVERAGE_FLOOR = 3.0;
 export const BLACK_SWAN_FLOOR = 3;
+export const STRESSOR_COUNT_FLOOR = 30;

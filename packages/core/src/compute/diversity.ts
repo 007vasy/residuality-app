@@ -1,5 +1,9 @@
 /**
- * Stressor diversity check — TS port of scripts/stressor_diversity_check.py.
+ * Stressor-set description: category coverage, novelty, and black-swan counts.
+ *
+ * `passes` is a mechanical checklist against the documented floors. It is not a
+ * certificate that the stressor list is diverse in this team's live context.
+ * Novelty is a human/LLM label, so the report stays descriptive.
  */
 import type { Stressor } from "../schema.js";
 import {
@@ -7,11 +11,13 @@ import {
   BORING_SCORE_THRESHOLD,
   NOVELTY_AVERAGE_FLOOR,
   STRESSOR_CATEGORY_META,
+  STRESSOR_COUNT_FLOOR,
 } from "../stressor-categories.js";
 import { pyRound } from "./util.js";
 
 export interface DiversityReport {
   stressor_count: number;
+  stressor_count_floor: number;
   category_coverage: Record<string, number>;
   missing_categories: string[];
   boring_score: number;
@@ -21,6 +27,7 @@ export interface DiversityReport {
   black_swan_count: number;
   black_swan_floor: number;
   suggestions: string[];
+  /** Mechanical floor check — not a diversity certificate. */
   passes: boolean;
 }
 
@@ -62,12 +69,19 @@ export function checkDiversity(stressors: Stressor[]): DiversityReport {
   if (blackSwan < BLACK_SWAN_FLOOR) {
     suggestions.push(`only ${blackSwan} novelty-5 (black-swan) stressors; floor is ${BLACK_SWAN_FLOOR}`);
   }
-  if (stressors.length < 30) {
-    suggestions.push(`only ${stressors.length} stressors; aim for 30+ for a serious analysis`);
+  if (stressors.length < STRESSOR_COUNT_FLOOR) {
+    suggestions.push(`only ${stressors.length} stressors; aim for ${STRESSOR_COUNT_FLOOR}+ for a serious analysis`);
   }
+
+  const passes =
+    missing.length === 0 &&
+    noveltyAvg >= NOVELTY_AVERAGE_FLOOR &&
+    blackSwan >= BLACK_SWAN_FLOOR &&
+    stressors.length >= STRESSOR_COUNT_FLOOR;
 
   return {
     stressor_count: stressors.length,
+    stressor_count_floor: STRESSOR_COUNT_FLOOR,
     category_coverage: coverage,
     missing_categories: missing,
     boring_score: score,
@@ -77,6 +91,6 @@ export function checkDiversity(stressors: Stressor[]): DiversityReport {
     black_swan_count: blackSwan,
     black_swan_floor: BLACK_SWAN_FLOOR,
     suggestions,
-    passes: missing.length === 0 && score <= BORING_SCORE_THRESHOLD && blackSwan >= BLACK_SWAN_FLOOR,
+    passes,
   };
 }

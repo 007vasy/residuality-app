@@ -7,7 +7,7 @@ import {
 } from "@stressforge/core";
 import { evCharging } from "./__fixtures__/ev_charging.js";
 import { importState } from "./graph.js";
-import { setAffects } from "./stressors.js";
+import { listStressors, setAffects, updateStressor } from "./stressors.js";
 
 /**
  * Which component *kinds* each stressor category tends to hit, in priority order.
@@ -71,6 +71,11 @@ export async function seedEvCharging(projectId: string): Promise<{
   const state: AnalysisState = { ...fixture, residue_stack: stack };
 
   await importState(projectId, state);
+
+  // Keep black-swan stressors unseen by residue authoring; they become the hold-out set.
+  for (const s of await listStressors(projectId)) {
+    if (s.novelty >= 5) await updateStressor(projectId, s.id, { split: "holdout" });
+  }
 
   const components = state.naive_architecture.components;
   const byKind = new Map<string, Component[]>();

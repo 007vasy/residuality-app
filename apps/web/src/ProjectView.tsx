@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   aiStream,
   api,
   getToken,
   type Affect,
+  type ArchitectureProposal,
   type Component,
   type Edge,
+  type GeneratedStressor,
   type Metrics,
   type Residue,
+  type ResidueProposal,
   type Stressor,
 } from "./api";
 
@@ -35,6 +38,10 @@ export function ProjectView({
   const [metrics, setMetrics] = useState<Metrics | null>(null);
   const [enabled, setEnabled] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
+  const [stackFacts, setStackFacts] = useState<string[]>([]);
+  const [stressorProposals, setStressorProposals] = useState<GeneratedStressor[] | null>(null);
+  const [residueProposal, setResidueProposal] = useState<ResidueProposal | null>(null);
+  const [architectureProposal, setArchitectureProposal] = useState<ArchitectureProposal | null>(null);
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
 
@@ -66,6 +73,19 @@ export function ProjectView({
     setResidues(r.residues);
   }, [base]);
 
+  const loadFacts = useCallback(async () => {
+    if (readOnly) {
+      setStackFacts([]);
+      return;
+    }
+    try {
+      const r = await api.get<{ facts: string[] }>(`/projects/${projectId}/stack-facts`);
+      setStackFacts(r.facts);
+    } catch {
+      setStackFacts([]);
+    }
+  }, [projectId, readOnly]);
+
   const loadMetrics = useCallback(async () => {
     const en = [...enabledRef.current];
     // Always send the param (even empty) so "all stressors off" is an explicit
@@ -75,9 +95,9 @@ export function ProjectView({
   }, [base]);
 
   const reloadAll = useCallback(async () => {
-    await Promise.all([loadArchitecture(), loadStressors(), loadResidues()]);
+    await Promise.all([loadArchitecture(), loadStressors(), loadResidues(), loadFacts()]);
     await loadMetrics();
-  }, [loadArchitecture, loadStressors, loadResidues, loadMetrics]);
+  }, [loadArchitecture, loadStressors, loadResidues, loadFacts, loadMetrics]);
 
   useEffect(() => {
     reloadAll();
@@ -141,7 +161,21 @@ export function ProjectView({
     try {
       await aiStream(`/projects/${projectId}/ai/generate-stressors`, { count, focus: [] }, (event, data) => {
         if (event === "error") throw new Error(data.message);
+        if (event === "result") setStressorProposals(data.proposals ?? []);
       });
+    } catch (e) {
+      alert(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function acceptStressorProposals() {
+    if (!stressorProposals?.length) return;
+    setBusy("Accepting reviewed stressors…");
+    try {
+      await api.post(`/projects/${projectId}/ai/accept-stressors`, { stressors: stressorProposals });
+      setStressorProposals(null);
       await loadStressors();
       await loadMetrics();
     } catch (e) {
@@ -152,11 +186,25 @@ export function ProjectView({
   }
 
   async function deriveResidue(stressorId: string) {
-    setBusy("Deriving attractor + residue…");
+    setBusy("Proposing attractor + residue for review…");
     try {
       await aiStream(`/projects/${projectId}/ai/derive-residue`, { stressorId }, (event, data) => {
         if (event === "error") throw new Error(data.message);
+        if (event === "result") setResidueProposal(data as ResidueProposal);
       });
+    } catch (e) {
+      alert(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function acceptResidueProposal() {
+    if (!residueProposal) return;
+    setBusy("Accepting reviewed residue…");
+    try {
+      await api.post(`/projects/${projectId}/ai/accept-residue`, residueProposal);
+      setResidueProposal(null);
       await loadResidues();
       await loadMetrics();
     } catch (e) {
@@ -164,6 +212,41 @@ export function ProjectView({
     } finally {
       setBusy(null);
     }
+  }
+
+  async function proposeArchitecture(instruction: string) {
+    setBusy("Proposing architecture edits for review…");
+    try {
+      await aiStream(`/projects/${projectId}/ai/modify-architecture`, { instruction }, (event, data) => {
+        if (event === "error") throw new Error(data.message);
+        if (event === "result") setArchitectureProposal(data as ArchitectureProposal);
+      });
+    } catch (e) {
+      alert(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function acceptArchitectureProposal() {
+    if (!architectureProposal) return;
+    setBusy("Accepting reviewed architecture edits…");
+    try {
+      await api.post(`/projects/${projectId}/ai/accept-architecture`, architectureProposal);
+      setArchitectureProposal(null);
+      await loadArchitecture();
+      await loadMetrics();
+    } catch (e) {
+      alert(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function setStressorSplit(id: string, split: "train" | "holdout") {
+    await api.patch(`/projects/${projectId}/stressors/${id}`, { split });
+    await loadStressors();
+    await loadMetrics();
   }
 
   const tabs: Tab[] = readOnly
@@ -216,6 +299,76 @@ export function ProjectView({
 
       {metrics && <MetricsBar metrics={metrics} stressorCount={stressors.length} />}
 
+      {stressorProposals && (
+        <ProposalPanel
+          title="Review generated stressors"
+          note="These drafts are not on the graph yet. Accept them only after you have read and challenged the list."
+          onAccept={acceptStressorProposals}
+          onDiscard={() => setStressorProposals(null)}
+          busy={!!busy}
+        >
+          {stressorProposals.map((s, i) => (
+            <div className="item" key={i}>
+              <b>{s.name}</b> <span className="badge">{s.category}</span>{" "}
+              <span className="badge">novelty {s.novelty}</span>
+              <div className="muted">{s.description}</div>
+            </div>
+          ))}
+        </ProposalPanel>
+      )}
+
+      {residueProposal && (
+        <ProposalPanel
+          title="Review residue proposal"
+          note={
+            residueProposal.grounded
+              ? "Citations match confirmed stack facts. Accept only if the residue is minimal and you can defend it."
+              : "This proposal is ungrounded. Fix citations against real stack facts before accepting."
+          }
+          onAccept={residueProposal.grounded ? acceptResidueProposal : undefined}
+          onDiscard={() => setResidueProposal(null)}
+          busy={!!busy}
+        >
+          <div className="item">
+            <b>Attractor:</b> {residueProposal.attractor.name}
+            <div className="muted">{residueProposal.attractor.description}</div>
+          </div>
+          <div className="item">
+            <b>{residueProposal.residue.name}</b>
+            <div>{residueProposal.residue.minimalChangeDescription}</div>
+            <div className="muted">citations: {residueProposal.residue.stackFitCitations.join("; ") || "(none)"}</div>
+            {!residueProposal.grounded && (
+              <div className="err">
+                {residueProposal.missingCitations
+                  ? "No citations returned."
+                  : `Ungrounded: ${residueProposal.ungroundedCitations.join("; ")}`}
+              </div>
+            )}
+          </div>
+        </ProposalPanel>
+      )}
+
+      {architectureProposal && (
+        <ProposalPanel
+          title="Review architecture proposal"
+          note="The graph is unchanged until you accept. Rejected edges had unknown endpoints."
+          onAccept={acceptArchitectureProposal}
+          onDiscard={() => setArchitectureProposal(null)}
+          busy={!!busy}
+        >
+          <div className="muted">{architectureProposal.notes}</div>
+          {architectureProposal.addComponents.map((c) => (
+            <div className="item" key={c.name}>+ {c.name} [{c.kind}]</div>
+          ))}
+          {architectureProposal.addEdges.map((e, i) => (
+            <div className="item" key={i}>{e.from} → {e.to} ({e.kind})</div>
+          ))}
+          {architectureProposal.rejectedEdges.map((e, i) => (
+            <div className="item err" key={`r${i}`}>{e.from} → {e.to}: {e.reason}</div>
+          ))}
+        </ProposalPanel>
+      )}
+
       <div className="tabs">
         {tabs.map((t) => (
           <div key={t} className={`tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
@@ -236,19 +389,44 @@ export function ProjectView({
           onToggleAffect={toggleAffect}
         />
       )}
-      {tab === "graph" && <ArchitectureGraph components={components} edges={edges} metrics={metrics} />}
+      {tab === "graph" && (
+        <ArchitectureGraph
+          components={components}
+          edges={edges}
+          metrics={metrics}
+          readOnly={readOnly}
+          onPropose={proposeArchitecture}
+          busy={!!busy}
+        />
+      )}
       {tab === "stressors" && (
         <StressorBoard
           projectId={projectId}
           stressors={stressors}
           residues={residues}
           onDerive={deriveResidue}
-          onReload={loadStressors}
+          onReload={async () => {
+            await loadStressors();
+            await loadMetrics();
+          }}
+          onSplit={setStressorSplit}
           busy={!!busy}
           readOnly={readOnly}
         />
       )}
-      {tab === "residues" && <ResidueList residues={residues} stressors={stressors} />}
+      {tab === "residues" && (
+        <ResidueList
+          projectId={projectId}
+          residues={residues}
+          stressors={stressors}
+          stackFacts={stackFacts}
+          readOnly={readOnly}
+          onReload={async () => {
+            await loadResidues();
+            await loadMetrics();
+          }}
+        />
+      )}
       {tab === "risk" && (
         <RiskDashboard metrics={metrics} components={components} stressors={stressors} residues={residues} />
       )}
@@ -273,44 +451,48 @@ function downloadExport(e: React.MouseEvent, base: string) {
     });
 }
 
-/** A single 0–100 roll-up of coverage, regime, and coupling. Original heuristic. */
-function resilienceScore(m: Metrics): number {
-  const regimeFactor = m.regime.startsWith("edge")
-    ? 1
-    : m.regime.startsWith("frozen")
-      ? 0.5
-      : m.regime.startsWith("chaotic")
-        ? 0.3
-        : 0.5; // indeterminate
-  const score = 100 * (0.6 * m.coverage + 0.4 * regimeFactor);
-  return Math.round(Math.max(0, Math.min(100, score)));
+function ProposalPanel({
+  title,
+  note,
+  children,
+  onAccept,
+  onDiscard,
+  busy,
+}: {
+  title: string;
+  note: string;
+  children: ReactNode;
+  onAccept?: () => void;
+  onDiscard: () => void;
+  busy: boolean;
+}) {
+  return (
+    <div className="panel">
+      <h3 style={{ marginTop: 0 }}>{title}</h3>
+      <div className="muted" style={{ marginBottom: 8 }}>{note}</div>
+      <div className="list">{children}</div>
+      <div className="row" style={{ marginTop: 12 }}>
+        {onAccept && (
+          <button className="primary" onClick={onAccept} disabled={busy}>
+            Accept after review
+          </button>
+        )}
+        <button onClick={onDiscard} disabled={busy}>Discard</button>
+      </div>
+    </div>
+  );
 }
 
 function MetricsBar({ metrics, stressorCount }: { metrics: Metrics; stressorCount: number }) {
-  const regimeClass = metrics.regime.startsWith("frozen")
-    ? "regime-frozen"
-    : metrics.regime.startsWith("chaotic")
-      ? "regime-chaotic"
-      : "regime-edge";
-  const score = resilienceScore(metrics);
-  const scoreColor = score >= 70 ? "var(--edge)" : score >= 45 ? "#e0b341" : "var(--chaotic)";
   return (
     <div className="panel row" style={{ justifyContent: "space-around" }}>
-      <div className="metric" title="Composite 0–100 roll-up of residue coverage, regime, and coupling">
-        <div className="val" style={{ color: scoreColor }}>{score}</div>
-        <div className="lbl">Resilience Score</div>
-      </div>
       <div className="metric">
         <div className="val">{metrics.N}</div>
         <div className="lbl">Components (N)</div>
       </div>
-      <div className="metric">
+      <div className="metric" title="Average coupling per component: shared-stressor pairs plus architecture edges">
         <div className="val">{metrics.K.toFixed(2)}</div>
         <div className="lbl">Coupling (K)</div>
-      </div>
-      <div className="metric">
-        <div className={`val ${regimeClass}`}>{metrics.regime.split(" ")[0]}</div>
-        <div className="lbl">Regime</div>
       </div>
       <div className="metric">
         <div className="val">
@@ -319,12 +501,20 @@ function MetricsBar({ metrics, stressorCount }: { metrics: Metrics; stressorCoun
         <div className="lbl">Stressors on</div>
       </div>
       <div className="metric">
-        <div className="val">{Math.round(metrics.coverage * 100)}%</div>
-        <div className="lbl">Residue coverage</div>
+        <div className="val">{metrics.uncoveredStressors.length}</div>
+        <div className="lbl">Uncovered</div>
       </div>
       <div className="metric">
-        <div className="val">{metrics.residualIndex == null ? "—" : metrics.residualIndex.toFixed(2)}</div>
-        <div className="lbl">Residual index</div>
+        <div className="val">{metrics.ungroundedResidues.length}</div>
+        <div className="lbl">Ungrounded</div>
+      </div>
+      <div className="metric" title="Hold-out stressors covered by the frozen residue stack">
+        <div className="val">
+          {metrics.holdout.holdoutStressorIds.length === 0
+            ? "—"
+            : `${metrics.holdout.holdoutCovered.length}/${metrics.holdout.holdoutStressorIds.length}`}
+        </div>
+        <div className="lbl">Hold-out covered</div>
       </div>
     </div>
   );
@@ -457,11 +647,18 @@ function ArchitectureGraph({
   components,
   edges,
   metrics,
+  readOnly,
+  onPropose,
+  busy,
 }: {
   components: Component[];
   edges: Edge[];
   metrics: Metrics | null;
+  readOnly?: boolean;
+  onPropose?: (instruction: string) => void;
+  busy?: boolean;
 }) {
+  const [instruction, setInstruction] = useState("");
   const W = 900;
   const H = 420;
   const cx = W / 2;
@@ -476,7 +673,31 @@ function ArchitectureGraph({
     pos.set(c.id, { x: cx + rad * Math.cos(ang), y: cy + rad * Math.sin(ang) });
   });
 
-  if (components.length === 0) return <div className="panel muted">No components yet.</div>;
+  if (components.length === 0) {
+    return (
+      <div className="panel">
+        <div className="muted">No components yet.</div>
+        {!readOnly && onPropose && (
+          <div className="row" style={{ marginTop: 12 }}>
+            <input
+              placeholder="Propose an architecture edit for review…"
+              value={instruction}
+              onChange={(e) => setInstruction(e.target.value)}
+            />
+            <button
+              disabled={busy || !instruction.trim()}
+              onClick={() => {
+                onPropose(instruction.trim());
+                setInstruction("");
+              }}
+            >
+              Propose edit
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="panel">
@@ -509,6 +730,24 @@ function ArchitectureGraph({
       <div className="muted" style={{ marginTop: 8 }}>
         Node size &amp; colour = live criticality (how many enabled stressors hit it). Red = hotspot.
       </div>
+      {!readOnly && onPropose && (
+        <div className="row" style={{ marginTop: 12 }}>
+          <input
+            placeholder="Propose an architecture edit for review…"
+            value={instruction}
+            onChange={(e) => setInstruction(e.target.value)}
+          />
+          <button
+            disabled={busy || !instruction.trim()}
+            onClick={() => {
+              onPropose(instruction.trim());
+              setInstruction("");
+            }}
+          >
+            Propose edit
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -519,6 +758,7 @@ function StressorBoard({
   residues,
   onDerive,
   onReload,
+  onSplit,
   busy,
   readOnly,
 }: {
@@ -527,12 +767,17 @@ function StressorBoard({
   residues: Residue[];
   onDerive: (id: string) => void;
   onReload: () => void;
+  onSplit: (id: string, split: "train" | "holdout") => void;
   busy: boolean;
   readOnly?: boolean;
 }) {
+  const [name, setName] = useState("");
+  const [category, setCategory] = useState("tech");
+  const [description, setDescription] = useState("");
+  const [novelty, setNovelty] = useState(3);
   const coveredStressors = useMemo(() => {
     const s = new Set<string>();
-    for (const r of residues) for (const sid of r.appliesToStressors) s.add(sid);
+    for (const r of residues) if (r.integrated) for (const sid of r.appliesToStressors) s.add(sid);
     return s;
   }, [residues]);
   const byCat = useMemo(() => {
@@ -550,8 +795,41 @@ function StressorBoard({
     onReload();
   }
 
+  async function addHuman() {
+    if (!name.trim()) return;
+    await api.post(`/projects/${projectId}/stressors`, {
+      name: name.trim(),
+      category,
+      novelty,
+      description,
+      split: "train",
+    });
+    setName("");
+    setDescription("");
+    onReload();
+  }
+
   return (
     <div>
+      {!readOnly && (
+        <div className="panel">
+          <h3 style={{ marginTop: 0 }}>Add a stressor yourself</h3>
+          <div className="muted" style={{ marginBottom: 8 }}>
+            Human-authored stressors are first-class. Mark wild or unseen ones as hold-out so they stay out of residue authoring.
+          </div>
+          <div className="row">
+            <input placeholder="Stressor name" value={name} onChange={(e) => setName(e.target.value)} />
+            <select value={category} onChange={(e) => setCategory(e.target.value)} style={{ maxWidth: 180 }}>
+              {["regulatory", "market", "tech", "human", "adversarial", "environmental", "supply-chain", "scale", "time"].map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+            <input type="number" min={1} max={5} value={novelty} onChange={(e) => setNovelty(Number(e.target.value))} style={{ maxWidth: 80 }} />
+            <button className="primary" onClick={addHuman}>Add stressor</button>
+          </div>
+          <textarea placeholder="Business consequence" value={description} onChange={(e) => setDescription(e.target.value)} style={{ marginTop: 8 }} />
+        </div>
+      )}
       {byCat.map(([cat, list]) => (
         <div className="panel" key={cat}>
           <div className="cat" style={{ marginBottom: 8 }}>
@@ -564,13 +842,23 @@ function StressorBoard({
                   <b>{s.name}</b>
                   <span className="badge">novelty {s.novelty}</span>
                   <span className="badge">{s.horizon}</span>
+                  <span className="badge">{s.split === "holdout" ? "hold-out" : "train"}</span>
+                  {s.source && <span className="badge">{s.source}</span>}
                   {coveredStressors.has(s.id) && <span className="badge ok">has residue</span>}
                   <div className="spacer" />
                   {!readOnly && (
                     <>
-                      <button onClick={() => onDerive(s.id)} disabled={busy}>
-                        ✨ Derive residue
+                      <button
+                        onClick={() => onSplit(s.id, s.split === "holdout" ? "train" : "holdout")}
+                        disabled={busy}
+                      >
+                        {s.split === "holdout" ? "Move to train" : "Hold out"}
                       </button>
+                      {s.split !== "holdout" && (
+                        <button onClick={() => onDerive(s.id)} disabled={busy}>
+                          Propose residue
+                        </button>
+                      )}
                       <button onClick={() => del(s.id)}>✕</button>
                     </>
                   )}
@@ -588,14 +876,77 @@ function StressorBoard({
   );
 }
 
-function ResidueList({ residues, stressors }: { residues: Residue[]; stressors: Stressor[] }) {
+function ResidueList({
+  projectId,
+  residues,
+  stressors,
+  stackFacts,
+  readOnly,
+  onReload,
+}: {
+  projectId: string;
+  residues: Residue[];
+  stressors: Stressor[];
+  stackFacts: string[];
+  readOnly?: boolean;
+  onReload: () => void;
+}) {
   const names = new Map(stressors.map((s) => [s.id, s.name]));
+  const trainStressors = stressors.filter((s) => s.split !== "holdout");
+  const [name, setName] = useState("");
+  const [intent, setIntent] = useState("");
+  const [change, setChange] = useState("");
+  const [stressorId, setStressorId] = useState(trainStressors[0]?.id ?? "");
+  const [citation, setCitation] = useState(stackFacts[0] ?? "");
+
+  async function addHuman() {
+    if (!name.trim() || !stressorId || !citation) return;
+    await api.post(`/projects/${projectId}/residues`, {
+      name: name.trim(),
+      intent: intent.trim() || name.trim(),
+      minimalChangeDescription: change.trim(),
+      appliesToStressors: [stressorId],
+      stackFitCitations: [citation],
+    });
+    setName("");
+    setIntent("");
+    setChange("");
+    onReload();
+  }
+
   return (
     <div className="panel">
       <div className="muted" style={{ marginBottom: 8 }}>
-        The residue stack — the minimal changes that let the business survive each stressor. Together they are the
-        resilient (residual) architecture.
+        The residue stack — the minimal changes that let the business survive each stressor. Write them yourself, or
+        review an AI proposal before it is saved. Hold-out stressors stay off this authoring list.
       </div>
+      {!readOnly && (
+        <div className="panel" style={{ background: "var(--panel2)" }}>
+          <h3 style={{ marginTop: 0 }}>Add a residue yourself</h3>
+          {stackFacts.length === 0 ? (
+            <div className="muted">Add confirmed stack facts in the project before citing them.</div>
+          ) : (
+            <>
+              <div className="row">
+                <input placeholder="Residue name" value={name} onChange={(e) => setName(e.target.value)} />
+                <select value={stressorId} onChange={(e) => setStressorId(e.target.value)} style={{ maxWidth: 240 }}>
+                  {trainStressors.map((s) => (
+                    <option key={s.id} value={s.id}>{s.id} {s.name}</option>
+                  ))}
+                </select>
+                <select value={citation} onChange={(e) => setCitation(e.target.value)} style={{ maxWidth: 280 }}>
+                  {stackFacts.map((f) => (
+                    <option key={f} value={f}>{f}</option>
+                  ))}
+                </select>
+                <button className="primary" onClick={addHuman}>Add residue</button>
+              </div>
+              <input placeholder="Intent" value={intent} onChange={(e) => setIntent(e.target.value)} style={{ marginTop: 8 }} />
+              <textarea placeholder="Minimal change" value={change} onChange={(e) => setChange(e.target.value)} style={{ marginTop: 8 }} />
+            </>
+          )}
+        </div>
+      )}
       <div className="list">
         {residues.map((r) => (
           <div className="item" key={r.id}>
@@ -607,6 +958,8 @@ function ResidueList({ residues, stressors }: { residues: Residue[]; stressors: 
             <div style={{ marginTop: 4 }}>{r.minimalChangeDescription}</div>
             <div className="muted" style={{ marginTop: 4, fontSize: 12 }}>
               covers: {r.appliesToStressors.map((s) => names.get(s) ?? s).join(", ")}
+              {r.stackFitCitations?.length ? ` · cites: ${r.stackFitCitations.join("; ")}` : " · ungrounded"}
+              {r.source ? ` · ${r.source}` : ""}
             </div>
           </div>
         ))}
@@ -614,64 +967,6 @@ function ResidueList({ residues, stressors }: { residues: Residue[]; stressors: 
       </div>
     </div>
   );
-}
-
-/** Regime → plain-language risk meaning for the verdict banner. */
-function regimeMeaning(regime: string): { label: string; cls: string; text: string } {
-  if (regime.startsWith("frozen"))
-    return {
-      label: "Frozen",
-      cls: "regime-frozen",
-      text: "Rigid — the system struggles to absorb novelty. A single unhandled event has an outsized effect. Add diverse resilient elements to climb toward the adaptive band.",
-    };
-  if (regime.startsWith("chaotic"))
-    return {
-      label: "Chaotic",
-      cls: "regime-chaotic",
-      text: "Over-coupled — small failures cascade widely and incidents have a large blast radius. Reduce coupling and add isolation between the components that fail together.",
-    };
-  if (regime.startsWith("edge"))
-    return {
-      label: "Edge of chaos",
-      cls: "regime-edge",
-      text: "Adaptive — perturbations are contained but learn-able from. This is the target band: high enough coupling to adapt, low enough to contain failures.",
-    };
-  return {
-    label: "Indeterminate",
-    cls: "",
-    text: "Not enough data for a meaningful verdict yet. Add more stressors and derive resilient elements, then re-check — a criticality reading on a thin model is misleading.",
-  };
-}
-
-/**
- * Generic, widely-documented resilience patterns suggested by the current regime.
- * These are general software-resilience practices, not authoritative prescriptions —
- * and the regime thresholds behind them are this app's own tuning parameters.
- */
-function recommendedActions(m: Metrics, topPair?: { a: string; b: string }): string[] {
-  if (m.regime.startsWith("frozen"))
-    return [
-      "Add a circuit breaker with a fallback cache on your most-loaded read path so one dependency can't freeze the whole flow.",
-      "Give a write-critical surface a read-only degraded mode so it stays partially available under stress.",
-      "Add a bulkhead where one tenant or downstream can starve the rest — contain, don't share, the failure.",
-    ];
-  if (m.regime.startsWith("chaotic"))
-    return [
-      topPair
-        ? `Decouple ${topPair.a} and ${topPair.b} (they fail together) — put a queue or circuit breaker between them.`
-        : "Decouple the most tightly-coupled components — put a queue or circuit breaker between them.",
-      "Add tenant / blast-radius isolation so one component's defect can't contaminate the others.",
-      "Add an immutable audit trail so cascading incidents stay investigable.",
-    ];
-  if (m.regime.startsWith("edge"))
-    return [
-      "You're in the target band — keep coverage high as the architecture grows.",
-      "Stress-test the edge: toggle on your wildest stressors and watch whether coupling (K) tips you toward chaotic.",
-    ];
-  return [
-    "Generate a diverse stressor set (all categories, including a few wild ones).",
-    "Derive a resilient element for each high-blast-radius stressor, then re-check the verdict.",
-  ];
 }
 
 function RiskDashboard({
@@ -688,15 +983,16 @@ function RiskDashboard({
   const compName = useMemo(() => new Map(components.map((c) => [c.id, c.name])), [components]);
   const covered = useMemo(() => {
     const s = new Set<string>();
-    for (const r of residues) for (const sid of r.appliesToStressors) s.add(sid);
+    for (const r of residues) if (r.integrated) for (const sid of r.appliesToStressors) s.add(sid);
     return s;
   }, [residues]);
+  const uncoveredIds = new Set(metrics?.uncoveredStressors ?? []);
 
   if (!metrics || components.length === 0 || stressors.length === 0) {
     return (
       <div className="panel muted">
-        No risk to assess yet. Add components and stressors — or “Seed demo” — then this page shows your resilience
-        verdict, top risks, and recommended actions.
+        No diagnostics yet. Add components and stressors — or “Seed demo” — then this page lists uncovered stressors,
+        ungrounded residues, coupling, and the hold-out split.
       </div>
     );
   }
@@ -704,10 +1000,6 @@ function RiskDashboard({
   const crit = metrics.componentCriticality;
   const maxCrit = Math.max(1, ...Object.values(crit));
   const hot = new Set(metrics.hotComponents);
-  const score = resilienceScore(metrics);
-  const scoreColor = score >= 70 ? "var(--edge)" : score >= 45 ? "#e0b341" : "var(--chaotic)";
-  const verdict = regimeMeaning(metrics.regime);
-
   const topComponents = [...components]
     .map((c) => ({ c, v: crit[c.id] ?? 0 }))
     .filter((x) => x.v > 0)
@@ -721,43 +1013,36 @@ function RiskDashboard({
     .slice(0, 8);
 
   const gaps = stressors
-    .filter((s) => !covered.has(s.id))
+    .filter((s) => uncoveredIds.has(s.id) || !covered.has(s.id))
     .sort((a, b) => b.novelty - a.novelty);
 
   const pairs = [...metrics.coupledPairs].sort((a, b) => b.sharedStressors - a.sharedStressors).slice(0, 8);
-  const topPair =
-    pairs[0] && { a: compName.get(pairs[0].a) ?? pairs[0].a, b: compName.get(pairs[0].b) ?? pairs[0].b };
-  const actions = recommendedActions(metrics, topPair);
+  const residueName = new Map(residues.map((r) => [r.id, r.name]));
 
   return (
     <div>
-      {/* 1. Verdict banner */}
       <div className="panel">
         <div className="row" style={{ alignItems: "center", gap: 20 }}>
-          <div className="metric">
-            <div className="val" style={{ color: scoreColor }}>{score}</div>
-            <div className="lbl">Resilience Score</div>
-          </div>
           <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 4 }} className={verdict.cls}>
-              {verdict.label}
+            <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 4 }}>Diagnostics, not a grade</div>
+            <div className="muted">
+              These numbers describe the current graph. They do not certify the architecture. Hold-out stressors stay
+              unseen while residues are authored, then test the frozen stack.
             </div>
-            <div className="muted">{verdict.text}</div>
           </div>
           <button onClick={() => window.print()} title="Open the browser print dialog to save a PDF">
-            🖨 Print risk report
+            🖨 Print diagnostics
           </button>
         </div>
       </div>
 
-      {/* 2. Executive summary tiles */}
       <div className="panel row" style={{ justifyContent: "space-around" }}>
         <div className="metric"><div className="val">{metrics.N}</div><div className="lbl">Components</div></div>
         <div className="metric"><div className="val">{metrics.K.toFixed(2)}</div><div className="lbl">Coupling (K)</div></div>
-        <div className="metric"><div className="val">{Math.round(metrics.coverage * 100)}%</div><div className="lbl">Mitigation coverage</div></div>
-        <div className="metric"><div className="val">{metrics.residualIndex == null ? "—" : metrics.residualIndex.toFixed(2)}</div><div className="lbl">Resilient index</div></div>
-        <div className="metric"><div className="val">{metrics.hotComponents.length}</div><div className="lbl">Hotspots</div></div>
-        <div className="metric"><div className="val">{gaps.length}</div><div className="lbl">Unaddressed</div></div>
+        <div className="metric"><div className="val">{metrics.uncoveredStressors.length}</div><div className="lbl">Uncovered</div></div>
+        <div className="metric"><div className="val">{metrics.ungroundedResidues.length}</div><div className="lbl">Ungrounded</div></div>
+        <div className="metric"><div className="val">{metrics.holdout.holdoutUncovered.length}</div><div className="lbl">Hold-out gaps</div></div>
+        <div className="metric"><div className="val">{metrics.openAssumptions.length}</div><div className="lbl">Open assumptions</div></div>
       </div>
 
       <div className="grid-cards">
@@ -799,10 +1084,10 @@ function RiskDashboard({
 
         {/* 5. Coverage gaps */}
         <div className="panel">
-          <h3 style={{ marginTop: 0 }}>Unaddressed risks</h3>
-          <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>Stressors with no resilient element yet — highest novelty first.</div>
+          <h3 style={{ marginTop: 0 }}>Uncovered stressors</h3>
+          <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>Enabled stressors with no integrated residue. Gap residues do not count as coverage.</div>
           <div className="list">
-            {gaps.slice(0, 12).map((s) => (
+            {gaps.map((s) => (
               <div className="item row" key={s.id}>
                 <span className="cat">{s.category}</span>
                 <b>{s.name}</b>
@@ -810,7 +1095,7 @@ function RiskDashboard({
                 <span className="badge">novelty {s.novelty}</span>
               </div>
             ))}
-            {gaps.length === 0 && <div className="ok">Every stressor has at least one resilient element. ✓</div>}
+            {gaps.length === 0 && <div className="muted">Every listed stressor currently has a residue. That is in-sample coverage, not a hold-out result.</div>}
           </div>
         </div>
 
@@ -833,18 +1118,66 @@ function RiskDashboard({
         </div>
       </div>
 
-      {/* 7. Recommended actions */}
-      <div className="panel">
-        <h3 style={{ marginTop: 0 }}>Recommended actions</h3>
-        <div className="list">
-          {actions.map((a, i) => (
-            <div className="item" key={i}>{a}</div>
-          ))}
+      <div className="grid-cards">
+        <div className="panel">
+          <h3 style={{ marginTop: 0 }}>Ungrounded residues</h3>
+          <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>Citations that do not match confirmed stack facts.</div>
+          <div className="list">
+            {metrics.ungroundedResidues.map((id) => (
+              <div className="item" key={id}><b>{id}</b> {residueName.get(id) ?? ""}</div>
+            ))}
+            {metrics.ungroundedResidues.length === 0 && <div className="muted">No ungrounded residues flagged.</div>}
+          </div>
         </div>
-        <div className="muted" style={{ fontSize: 11, marginTop: 10, lineHeight: 1.5 }}>
-          Suggestions are generic, widely-documented resilience patterns — not authoritative prescriptions. The
-          criticality bands (frozen / edge / chaotic) and the score are this app's own tuning parameters, provided for
-          orientation, not as a probabilistic risk grade.
+        <div className="panel">
+          <h3 style={{ marginTop: 0 }}>Top-coupled residues</h3>
+          <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>Residues with the most recorded couplings.</div>
+          <div className="list">
+            {metrics.topCoupledResidues.filter((r) => r.degree > 0).map((r) => (
+              <div className="item row" key={r.id}>
+                <b>{r.id}</b> {residueName.get(r.id) ?? ""}
+                <div className="spacer" />
+                <span className="badge">{r.degree} coupling(s)</span>
+              </div>
+            ))}
+            {metrics.topCoupledResidues.every((r) => r.degree === 0) && <div className="muted">No residue couplings recorded.</div>}
+          </div>
+        </div>
+        <div className="panel">
+          <h3 style={{ marginTop: 0 }}>Hold-out split</h3>
+          <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
+            Train coverage {Math.round(metrics.holdout.trainCoverage * 100)}% · hold-out coverage {Math.round(metrics.holdout.holdoutCoverage * 100)}%.
+            Leakage means a residue already names a hold-out stressor.
+          </div>
+          <div className="list">
+            {metrics.holdout.holdoutUncovered.map((id) => {
+              const s = stressors.find((x) => x.id === id);
+              return (
+                <div className="item row" key={id}>
+                  <b>{s?.name ?? id}</b>
+                  <span className="badge err">unseen / uncovered</span>
+                </div>
+              );
+            })}
+            {metrics.holdout.leakageResidueIds.map((id) => (
+              <div className="item row" key={`leak-${id}`}>
+                <b>{id}</b>
+                <span className="badge">hold-out leakage</span>
+              </div>
+            ))}
+            {metrics.holdout.holdoutStressorIds.length === 0 && (
+              <div className="muted">No hold-out stressors yet. Mark some stressors as hold-out before freezing the residue stack.</div>
+            )}
+          </div>
+        </div>
+        <div className="panel">
+          <h3 style={{ marginTop: 0 }}>Open assumptions</h3>
+          <div className="list">
+            {metrics.openAssumptions.map((a, i) => (
+              <div className="item" key={i}>{a}</div>
+            ))}
+            {metrics.openAssumptions.length === 0 && <div className="muted">No open assumptions recorded on the architecture.</div>}
+          </div>
         </div>
       </div>
     </div>
@@ -857,10 +1190,12 @@ function Settings({ projectId }: { projectId: string }) {
   const [tokens, setTokens] = useState<{ label: string; createdAt: string }[]>([]);
   const [newToken, setNewToken] = useState<string | null>(null);
   const [tokenLabel, setTokenLabel] = useState("claude-code");
+  const [factsText, setFactsText] = useState("");
 
   const load = () => {
     api.get<{ keys: typeof keys }>("/keys").then((r) => setKeys(r.keys));
     api.get<{ tokens: typeof tokens }>(`/projects/${projectId}/tokens`).then((r) => setTokens(r.tokens)).catch(() => {});
+    api.get<{ facts: string[] }>(`/projects/${projectId}/stack-facts`).then((r) => setFactsText(r.facts.join("\n"))).catch(() => {});
   };
   useEffect(() => {
     load();
@@ -876,9 +1211,25 @@ function Settings({ projectId }: { projectId: string }) {
     setNewToken(r.token);
     load();
   }
+  async function saveFacts() {
+    const facts = factsText.split("\n").map((s) => s.trim()).filter(Boolean);
+    await api.put(`/projects/${projectId}/stack-facts`, { facts });
+    load();
+  }
 
   return (
     <div>
+      <div className="panel">
+        <h3>Confirmed stack facts</h3>
+        <p className="muted">
+          One fact per line. Residues must cite these strings. AI proposals that invent citations are flagged and cannot be accepted.
+        </p>
+        <textarea value={factsText} onChange={(e) => setFactsText(e.target.value)} rows={6} />
+        <div className="row" style={{ marginTop: 8 }}>
+          <button className="primary" onClick={saveFacts}>Save stack facts</button>
+        </div>
+      </div>
+
       <div className="panel">
         <h3>BYOK — your Anthropic API key</h3>
         <p className="muted">
